@@ -11,3 +11,10 @@ enableCORS = true
 # Streamlit default ceiling and is kept (the worker enforces its own
 # smaller max-payload limit).
 maxUploadSize = 200
+
+# The app draws its own light/dark palette (src/ui/theme.py); pinning the
+# base keeps Streamlit's built-in widgets from following the OS theme
+# and fighting the in-app switch.
+[theme]
+base = "light"
+primaryColor = "#2f8a66"

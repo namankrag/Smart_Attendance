@@ -12,8 +12,7 @@ import streamlit as st
 from src.database.rest_db import (
     join_subject_by_code,
 )
-from src.components.dialog_utils import dialog_banner
-from src.ui.base_layout import is_dark_theme
+from src.components.dialog_utils import dialog_banner, note
 from src.ui.join_codes import validate_join_code as _validate_join_code_v2
 
 def validate_join_code(raw: str) -> str | None:
@@ -28,54 +27,35 @@ def validate_join_code(raw: str) -> str | None:
 @st.dialog("Enroll in Subject", width="medium")
 def enroll_dialog():
     dialog_banner(
-        "Join a Subject", subtitle="Enter the join code shared by your teacher", theme="teal"
+        "Join a subject", subtitle="Enter the code your teacher shared.", theme="purple"
     )
-    dark = is_dark_theme()
-
-    box_bg = "rgba(6, 95, 70, 0.25)" if dark else "linear-gradient(135deg, #d1fae522, #a7f3d022)"
-    box_border = "#059669" if dark else "#43e97b"
-    box_text = "#6ee7b7" if dark else "#065f46"
-
-    st.markdown(
-        f"""
-        <div style="
-            background: {box_bg};
-            border-left: 4px solid {box_border};
-            border-radius: 12px;
-            padding: 10px 14px;
-            margin-bottom: 14px;
-            font-family: Outfit, sans-serif;
-            font-size: 0.9rem;
-            color: {box_text};
-        ">
-            🔑 Ask your teacher for the <b>Join Code</b> to enroll instantly.
-            This is separate from the subject code (e.g. CS101).
-        </div>
-    """,
-        unsafe_allow_html=True,
+    note(
+        "Ask your teacher for the <b>join code</b>. It is different from the subject code "
+        "(such as CS101).",
+        "info",
     )
 
     join_code_input = st.text_input(
         "Join Code", placeholder="e.g. Ab3dEf9GhJkL", key="input_join_code"
     )
 
-    if st.button("🚀  Enroll Now", type="primary", width="stretch", key="btn_enroll_submit"):
+    if st.button("Join subject", type="primary", width="stretch", key="btn_enroll_submit"):
         clean_code = validate_join_code(join_code_input or "")
         if not clean_code:
-            st.warning("⚠️ Please enter a valid join code.")
+            st.warning("Please enter a valid join code.")
             return
         try:
             subject = join_subject_by_code(clean_code)
         except Exception as exc:
             if "join code not found" in str(exc).lower():
-                st.error("❌ Join code not found. Double-check with your teacher.")
+                st.error("Join code not found. Double-check with your teacher.")
                 return
             st.error("Could not enroll you. Please try again.")
             return
         if not subject:
-            st.error("❌ Join code not found. Double-check with your teacher.")
+            st.error("Join code not found. Double-check with your teacher.")
             return
-        st.success(f"🎉 Successfully enrolled in {subject.get('name', 'the subject')}!")
+        st.success(f"Successfully enrolled in {subject.get('name', 'the subject')}!")
         st.rerun()
 
 

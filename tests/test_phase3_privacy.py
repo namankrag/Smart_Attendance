@@ -596,3 +596,14 @@ def test_lockfiles_exist_and_exclude_unused_direct_deps():
         assert not any("scikit-learn" in line or "webrtcvad" in line for line in req_lines), rel
     assert "webrtcvad" not in ui_lock
     assert "webrtcvad" not in worker_lock
+
+
+def test_dob_from_parts_rejects_partial_and_impossible_dates():
+    from datetime import date
+    from src.screen.student_screen import _dob_from_parts
+    today = date(2026, 12, 8)
+    assert _dob_from_parts(None, None, None, today) == (None, None)
+    assert _dob_from_parts(15, 8, 1990, today) == (date(1990, 8, 15), None)
+    assert _dob_from_parts(15, None, 2004, today)[1]
+    assert _dob_from_parts(30, 2, 2004, today)[1]
+    assert _dob_from_parts(9, 12, 2026, today)[1]

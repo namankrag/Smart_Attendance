@@ -14,7 +14,7 @@ from typing import Any, Dict
 import streamlit as st
 import pandas as pd
 
-from src.ui.base_layout import style_bg_dashboard, style_base_layout, is_dark_theme
+from src.ui.base_layout import style_bg_dashboard, style_base_layout
 from src.components.header import header_dashboard, theme_toggle
 from src.components.footer import footer_dashboard
 from src.database.rest_db import (
@@ -192,12 +192,12 @@ def teacher_navigation():
     data = st.session_state.teacher_data
 
     with st.sidebar:
-        st.markdown(
-            f"""<div style="padding:.4rem 0 1rem;">
-              <div style="font-size:1.1rem;font-weight:800;letter-spacing:.03em;">🎓 SmartClass</div>
-              <div style="font-size:.82rem;opacity:.6;margin-top:2px;">Welcome, {html.escape(str(data.get("name", "Teacher")))}</div>
-            </div>""",
-            unsafe_allow_html=True,
+        st.html(
+            '<div style="padding:.2rem 0 .4rem;">'
+            '<p class="sa-kicker">Teacher</p>'
+            '<p style="font-family:\'Source Serif 4\',Georgia,serif;font-size:1.15rem;font-weight:600;margin:.2rem 0 0;">'
+            f'{html.escape(str(data.get("name", "Teacher")))}</p>'
+            "</div>"
         )
         st.divider()
         st.caption("NAVIGATION")
@@ -237,26 +237,12 @@ def teacher_navigation():
 
 def take_attendance():
     teacher_id = st.session_state.teacher_data["teacher_id"]
-    dark = is_dark_theme()
-    hero_bg = (
-        "linear-gradient(135deg,#12384a,#132442)"
-        if dark
-        else "linear-gradient(135deg,#ecfeff,#eef2ff)"
-    )
-    hero_title = "#f8fafc" if dark else "#12304a"
-    hero_copy = "#b8c8dc" if dark else "#52647a"
-    accent = "#5eead4" if dark else "#0f766e"
-
     st.html(
-        f'<div style="background:{hero_bg};border:1px solid {accent}45;border-radius:20px;padding:2'
-            f'4px 26px;margin:2px 0 20px;box-shadow:0 12px 28px rgba(15,23,42,.12);">'
-        f'<div style="display:inline-flex;align-items:center;gap:7px;color:{accent};font-size:.76re'
-            f'm;font-weight:800;letter-spacing:.1em;text-transform:uppercase;margin-bottom:7px;">'
-        "● AI Workspace</div>"
-        f'<h2 style="margin:0 0 6px;color:{hero_title}!important;font-size:1.7rem!important;">Autom'
-            f'ated Classroom Attendance</h2>'
-        f'<p style="margin:0;color:{hero_copy};max-width:670px;">Select your course, add classroom '
-            f'photos, and run neural feature extraction to mark attendance.</p>'
+        '<div class="sa-page-head">'
+        '<p class="sa-kicker sa-kicker--accent">Take attendance</p>'
+        "<h1>Mark today's class</h1>"
+        '<p class="sa-lead">Pick the subject, add one or more photos of the room, then let '
+        "SmartClass match faces to the enrolled list. You review the result before it is saved.</p>"
         "</div>"
     )
 
@@ -270,14 +256,18 @@ def take_attendance():
             b_col1, b_col2 = st.columns([3, 1], vertical_alignment="center")
             with b_col1:
                 st.success(
-                    f"🎉 **Attendance Saved Successfully!** Session logged for *"
-                        f"*{html.escape(str(last_rec.get('subject_name', 'Subject')))}** "
-                    f"({last_rec.get('present', 0)}/{last_rec.get('total', 0)} Present) at"
+                    f"**Attendance saved** for "
+                        f"**{html.escape(str(last_rec.get('subject_name', 'Subject')))}**: "
+                    f"{last_rec.get('present', 0)} of {last_rec.get('total', 0)} present at"
                         f" {html.escape(str(last_rec.get('time', '')))}."
                 )
             with b_col2:
                 if st.button(
-                    "📊 View Records", type="secondary", width="stretch", key="btn_view_saved_rec"
+                    "View records",
+                    type="secondary",
+                    width="stretch",
+                    icon=":material/table_view:",
+                    key="btn_view_saved_rec",
                 ):
                     st.session_state.current_teacher_tab = "attendance_records"
                     st.session_state.last_saved_attendance = None
@@ -290,14 +280,12 @@ def take_attendance():
         st.error("Could not load your subjects. Please try again.")
         return
     if not subjects:
-        st.warning(
-            "⚠️ No subjects created yet. Go to 'Manage Subjects' to create your first course."
-        )
+        st.warning("No subjects yet. Open Manage Subjects to create your first course.")
         return
 
     sub_opts = {f"{s['name']} ({s['subject_code']})": s["subject_id"] for s in subjects}
     with st.container(border=True):
-        st.caption("01  •  CLASS SELECTION")
+        st.caption("STEP 1 · SUBJECT")
         col1, col2 = st.columns([3, 1], vertical_alignment="bottom")
         with col1:
             selected_label = st.selectbox(
@@ -318,48 +306,40 @@ def take_attendance():
     if st.session_state.attendance_images:
         with st.container(border=True):
             st.caption(
-                f"02  •  WORKSPACE  •  {len(st.session_state.attendance_images)} PHOTOS LOADED"
+                f"STEP 2 · PHOTOS · {len(st.session_state.attendance_images)} ADDED"
             )
-            st.subheader("Classroom Photos")
             gallery_cols = st.columns(4)
             for idx, img in enumerate(st.session_state.attendance_images):
                 with gallery_cols[idx % 4]:
-                    st.image(img, width="stretch", caption=f"Photo {idx + 1}")
+                    st.image(img, width="stretch")
                     if st.button(
-                        "🗑️ Remove", key=f"btn_remove_ws_img_{idx}", width="stretch", type="tertiary"
+                        "Remove",
+                        key=f"btn_remove_ws_img_{idx}",
+                        width="stretch",
+                        type="tertiary",
+                        icon=":material/close:",
                     ):
                         st.session_state.attendance_images.pop(idx)
                         st.rerun()
     else:
         with st.container(border=True):
-            st.caption("02  •  WORKSPACE  •  NO PHOTOS LOADED")
-            empty_bg = "#1e293b" if dark else "#f8fafc"
-            border_c = "#334155" if dark else "#e2e8f0"
-            text_title = "#f8fafc" if dark else "#1e293b"
-            text_sub = "#94a3b8" if dark else "#64748b"
-
+            st.caption("STEP 2 · PHOTOS")
             st.html(
-                f'<div style="text-align:center;padding:24px 18px;background:{empty_bg};border:1px '
-                    f'dashed {border_c};border-radius:14px;">'
-                '<div style="font-size:2.2rem;margin-bottom:6px;">📸</div>'
-                f'<p style="font-family:Outfit,sans-serif;font-size:1.02rem;font-weight:700;color'
-                    f':{text_title};margin:0 0 4px;">No classroom photos staged yet</p>'
-                f'<p style="font-family:Outfit,sans-serif;font-size:0.86rem;color:{text_sub};margin'
-                    f':0;">'
-                'Click the <b>"Add Photos"</b> button above to upload group pictures or capture sna'
-                    'pshots with your camera.'
-                "</p></div>"
+                '<div class="sa-empty" style="margin:0;">'
+                '<p class="sa-empty__title">No photos added yet</p>'
+                '<p class="sa-empty__text">Use <b>Add photos</b> above to upload pictures of the '
+                "room or take them with your camera. Two or three angles catch more faces.</p>"
+                "</div>"
             )
 
     has_photos = bool(st.session_state.attendance_images)
 
     with st.container(border=True):
-        st.caption("03  •  INFERENCE & LOGGING")
-        action_title, action_hint = st.columns([2, 3], vertical_alignment="center")
-        with action_title:
-            st.subheader("Process Attendance")
-        with action_hint:
-            st.caption("Select face vision scan or voice recognition below.")
+        st.caption("STEP 3 · MARK ATTENDANCE")
+        st.html(
+            '<p class="sa-lead" style="margin:0 0 .6rem;">Match the photos above, or take a '
+            "spoken roll call instead.</p>"
+        )
 
         c1, c2, c3 = st.columns([1, 1.35, 1.35])
         with c1:
@@ -400,7 +380,7 @@ def take_attendance():
                             enrolled_stud = None
                         if enrolled_stud is not None:
                             if not enrolled_stud:
-                                st.warning("⚠️ No students enrolled in this course!")
+                                st.warning("No students are enrolled in this subject yet.")
                             else:
                                 enrolled_sids = []
                                 for node in enrolled_stud:
@@ -471,9 +451,15 @@ from src.screen.teacher_roster import (  # noqa: E402, F401
 
 def manage_subjects():
     teacher_id = st.session_state.teacher_data["teacher_id"]
-    col1, col2 = st.columns(2)
+    col1, col2 = st.columns([2, 1], vertical_alignment="bottom")
     with col1:
-        st.header("Manage Subjects", width="stretch")
+        st.html(
+            '<div class="sa-page-head" style="margin-bottom:0;">'
+            '<p class="sa-kicker sa-kicker--accent">Subjects</p>'
+            "<h1>Your subjects</h1>"
+            '<p class="sa-lead">Share a subject&rsquo;s join code with students so they can enroll '
+            "themselves, or import a roster as CSV.</p></div>"
+        )
     with col2:
         if st.button(
             "Create New Subject",
@@ -498,13 +484,15 @@ def manage_subjects():
 
     for i, sub in enumerate(subjects):
         stats = [
-            ("👥", "Students", sub.get("total_students", 0)),
-            ("📅", "Classes", sub.get("total_classes", 0)),
+            ("", "Students", sub.get("total_students", 0)),
+            ("", "Classes", sub.get("total_classes", 0)),
         ]
 
         def make_footer(bound_sub=sub, idx=i):
             def footer():
-                col_share, col_delete = st.columns(2)
+                col_share, col_delete = st.container(
+                    key=f"sa_actions_sub_{bound_sub['subject_id']}"
+                ).columns(2)
                 with col_share:
                     if st.button(
                         "Share Code",
@@ -610,7 +598,6 @@ def attendance_records():
     ``html.escape`` (audit 40).
     """
     teacher_id = st.session_state.teacher_data["teacher_id"]
-    dark = is_dark_theme()
 
     if get_attendance_records is None or count_attendance_for_teacher is None:
         logger.error("Phase 1 records helpers are unavailable")
@@ -623,18 +610,13 @@ def attendance_records():
         st.error("Could not load attendance records. Please try again.")
         return
 
-    hdr_color = "#818cf8" if dark else "#5144d3"
-    sub_color = "#94a3b8"
-
     st.html(
-        '<div style="margin-bottom:6px;">'
-        f"<h1 style=\"font-family:'Climate Crisis',sans-serif;font-size:2.4rem;letter-spacing:2px;"
-        f'color:{hdr_color};-webkit-text-fill-color:{hdr_color};margin:0 0 4px 0;">Attendance Recor'
-            f'ds</h1>'
-        f'<p style="font-family:Outfit,sans-serif;color:{sub_color};font-size:0.92rem;margin:0;">'
-        "Session breakdown across classes. Select Present or Absent on a session to "
-        "review or correct its student entries. Delete Session removes that class "
-        "and its attendance records for every student.</p>"
+        '<div class="sa-page-head">'
+        '<p class="sa-kicker sa-kicker--accent">Records</p>'
+        "<h1>Attendance records</h1>"
+        '<p class="sa-lead">Every saved session, newest first. Open Present or Absent to '
+        "review or correct a session. Delete session removes that class and its records "
+        "for every student.</p>"
         "</div>"
     )
 
@@ -676,17 +658,11 @@ def attendance_records():
     avg_pct = round(total_present / total_logs * 100) if total_logs else 0
 
     if total_logs == 0:
-        empty_bg = "#1e293b" if dark else "white"
         st.html(
-            f'<div style="text-align:center;padding:50px 20px;background:{empty_bg};border-radius:2'
-                f'0px;margin-top:20px;">'
-            '<div style="font-size:3rem;margin-bottom:12px;">📭</div>'
-            f'<p style="font-family:Outfit,sans-serif;font-size:1.1rem;color:{sub_color};font-weigh'
-                f't:600;">'
-            "No attendance records found.<br/>"
-            '<span style="font-weight:400;font-size:0.92rem;">Take attendance in a class to generat'
-                'e session history.</span>'
-            "</p></div>"
+            '<div class="sa-empty">'
+            '<p class="sa-empty__title">No sessions saved yet</p>'
+            '<p class="sa-empty__text">Take attendance in a class and the session will be listed '
+            "here.</p></div>"
         )
         return
 
@@ -711,10 +687,11 @@ def attendance_records():
         try:
             csv_text = "".join(iter_attendance_csv(teacher_id, subject_id=subject_filter))
             st.download_button(
-                "⬇️ Export CSV",
+                "Export CSV",
                 data=csv_text,
                 file_name="attendance_records.csv",
                 mime="text/csv",
+                icon=":material/download:",
                 key="btn_export_records_csv",
             )
         except Exception:
@@ -758,63 +735,20 @@ def attendance_records():
         .sort_values("raw_timestamp", ascending=False)
     )
 
-    total_students = total_logs
-
-    tiles_config = (
-        [
-            (
-                total_sessions,
-                "Sessions",
-                "#818cf8",
-                "rgba(129, 140, 248, 0.15)",
-                "rgba(129, 140, 248, 0.35)",
-            ),
-            (
-                total_students,
-                "Total Logs",
-                "#c084fc",
-                "rgba(192, 132, 252, 0.15)",
-                "rgba(192, 132, 252, 0.35)",
-            ),
-            (
-                total_present,
-                "Present Entries",
-                "#4ade80",
-                "rgba(74, 222, 128, 0.15)",
-                "rgba(74, 222, 128, 0.35)",
-            ),
-            (
-                f"{avg_pct}%",
-                "Avg Attendance",
-                "#fbbf24",
-                "rgba(251, 191, 36, 0.15)",
-                "rgba(251, 191, 36, 0.35)",
-            ),
-        ]
-        if dark
-        else [
-            (total_sessions, "Sessions", "#667eea", "#ede9fe", "#c4b5fd"),
-            (total_students, "Total Logs", "#a855f7", "#f5f3ff", "#ddd6fe"),
-            (total_present, "Present Entries", "#22c55e", "#f0fdf4", "#86efac"),
-            (f"{avg_pct}%", "Avg Attendance", "#f59e0b", "#fffbeb", "#fde68a"),
-        ]
+    tiles = (
+        ("", total_sessions, "Sessions"),
+        ("", total_logs, "Entries logged"),
+        ("sa-stat--ok", total_present, "Marked present"),
+        ("", f"{avg_pct}%", "Average attendance"),
     )
-
-    tiles_html = ""
-    for val, lbl, col, bg, border in tiles_config:
-        lbl_c = "#94a3b8" if dark else "#64748b"
-        tiles_html += (
-            f'<div style="flex:1;min-width:120px;background:{bg};border:1px solid {border};border-r'
-                f'adius:16px;padding:16px 20px;text-align:center;">'
-            f'<div style="font-size:1.9rem;font-weight:800;color:{col};font-family:Outfit,sans-seri'
-                f'f;">{val}</div>'
-            f'<div style="font-size:0.78rem;color:{lbl_c};font-family:Outfit,sans-serif;margin-top:'
-                f'3px;">{lbl}</div>'
-            "</div>"
-        )
-
     st.html(
-        f'<div style="display:flex;gap:14px;margin:18px 0 22px;flex-wrap:wrap;">{tiles_html}</div>'
+        '<div class="sa-stats">'
+        + "".join(
+            f'<div class="sa-stat {cls}"><div class="sa-stat__value">{val}</div>'
+            f'<div class="sa-stat__label">{lbl}</div></div>'
+            for cls, val, lbl in tiles
+        )
+        + "</div>"
     )
 
     for _, row in summary.iterrows():
@@ -826,134 +760,94 @@ def attendance_records():
         session_id = None if pd.isna(raw_session_id) else str(raw_session_id)
         session_key = session_id or str(row["ts_group"] or "unknown")
 
-        bar_color = (
-            "#4ade80"
-            if (pct >= 70 and dark)
-            else "#fbbf24"
-            if (pct >= 40 and dark)
-            else "#f87171"
-            if dark
-            else ("#22c55e" if pct >= 70 else "#f59e0b" if pct >= 40 else "#ef4444")
-        )
-        bar_bg = (
-            "rgba(34, 197, 94, 0.15)"
-            if (pct >= 70 and dark)
-            else "rgba(245, 158, 11, 0.15)"
-            if (pct >= 40 and dark)
-            else "rgba(239, 68, 68, 0.15)"
-            if dark
-            else ("#dcfce7" if pct >= 70 else "#fef9c3" if pct >= 40 else "#fee2e2")
-        )
-        bar_border = (
-            "rgba(34, 197, 94, 0.35)"
-            if (pct >= 70 and dark)
-            else "rgba(245, 158, 11, 0.35)"
-            if (pct >= 40 and dark)
-            else "rgba(239, 68, 68, 0.35)"
-            if dark
-            else ("#86efac" if pct >= 70 else "#fde68a" if pct >= 40 else "#fca5a5")
-        )
-
-        card_bg = "#1e293b" if dark else "white"
-        card_title_col = "#f8fafc" if dark else "#1e293b"
-        code_badge_bg = (
-            "linear-gradient(135deg,#312e81,#4338ca)"
-            if dark
-            else "linear-gradient(135deg,#e0e7ff,#c7d2fe)"
-        )
-        code_badge_col = "#a5b4fc" if dark else "#4338ca"
-        track_bg = "#334155" if dark else "#f1f5f9"
-
+        tone = "ok" if pct >= 70 else "warn" if pct >= 40 else "bad"
         subject_name = html.escape(str(row["Subject"]))
         subject_code = html.escape(str(row["Subject Code"]))
         time_label = html.escape(str(row["Time"]))
         card_html = (
-            f'<div style="background:{card_bg};border-radius:20px;padding:20px 24px;margin-bottom:1'
-                f'4px;border-left:5px solid {bar_color};">'
-            f'<div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wr'
-                f'ap:wrap;gap:8px;margin-bottom:14px;">'
-            f'<div><div style="font-family:Outfit,sans-serif;font-size:1.08rem;font-weight:700;colo'
-                f'r:{card_title_col};margin-bottom:3px;">{subject_name}</div>'
-            f'<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">'
-            f'<span style="background:{code_badge_bg};color:{code_badge_col};padding:2px 12px;borde'
-                f'r-radius:20px;font-size:0.82rem;font-weight:600;">{subject_code}</span>'
-            f'<span style="font-size:0.82rem;color:#94a3b8;">🕐 {time_label}</span>'
-            f"</div></div>"
-            f'<div style="background:{bar_bg};color:{bar_color};font-family:Outfit,sans-serif;font-'
-                f'size:1.5rem;font-weight:800;padding:6px 18px;border-radius:14px;border:1px solid'
-                f' {bar_border};text-align:center;">{pct}%</div>'
-            f"</div>"
-            f'<div style="background:{track_bg};border-radius:99px;height:8px;overflow:hidden;margi'
-                f'n-bottom:10px;">'
-            f'<div style="width:{pct}%;height:100%;background:linear-gradient(90deg,{bar_color}88'
-                f',{bar_color});border-radius:99px;"></div>'
-            f"</div></div>"
+            '<div class="sa-card" style="margin-bottom:.5rem;">'
+            '<div class="sa-card__head"><div>'
+            f'<p class="sa-card__title">{subject_name}</p>'
+            f'<div class="sa-card__meta"><span class="sa-badge">{subject_code}</span>'
+            f"<span>{time_label}</span></div></div>"
+            f'<span class="sa-pct sa-tone-{tone}">{pct}%</span></div>'
+            f'<div class="sa-meter"><span class="sa-fill-{tone}" style="width:{pct}%;"></span></div>'
+            "</div>"
         )
         st.html(card_html)
 
-        b1, b2, b3, b4 = st.columns(4)
-        with b1:
-            if st.button(
-                f"✅ {present} Present", key=f"pres_{row['subject_id']}_{session_key}"
-            ):
-                session_detail_dialog(
-                    int(row["subject_id"])
-                    if str(row["subject_id"]).isdigit()
-                    else row["subject_id"],
-                    row["raw_timestamp"],
-                    str(row["Subject"]),
-                    "present",
-                    teacher_id=teacher_id,
-                )
-        with b2:
-            if st.button(
-                f"❌ {absent} Absent",
-                key=f"abs_{row['subject_id']}_{session_key}",
-                type="secondary",
-            ):
-                session_detail_dialog(
-                    int(row["subject_id"])
-                    if str(row["subject_id"]).isdigit()
-                    else row["subject_id"],
-                    row["raw_timestamp"],
-                    str(row["Subject"]),
-                    "absent",
-                    teacher_id=teacher_id,
-                )
-        with b3:
-            if st.button(
-                f"👥 {total} Total",
-                key=f"tot_{row['subject_id']}_{session_key}",
-                type="secondary",
-                width="stretch",
-            ):
-                subject_roster_attendance_dialog(
-                    str(row["subject_id"]), str(row["Subject"])
-                )
-        with b4:
-            if not session_id or delete_attendance_session is None:
-                st.button(
-                    "🗑 Delete Session",
-                    disabled=True,
-                    help=(
-                        "This session cannot be deleted because its session ID is unavailable."
-                        if not session_id
-                        else "Session deletion is unavailable right now."
-                    ),
-                    key=f"delete_session_unavailable_{row['subject_id']}_{session_key}",
-                )
-            elif st.button(
-                "🗑 Delete Session",
-                type="secondary",
-                width="stretch",
-                key=f"delete_session_{row['subject_id']}_{session_key}",
-            ):
-                confirm_delete_attendance_session(
-                    str(session_id),
-                    str(row["Subject"]),
-                    str(row["Time"]),
-                    teacher_id,
-                )
+        with st.container(key=f"sa_actions_{row['subject_id']}_{session_key}"):
+            b1, b2, b3, b4 = st.columns(4)
+            with b1:
+                if st.button(
+                    f"{present} present",
+                    key=f"pres_{row['subject_id']}_{session_key}",
+                    icon=":material/check_circle:",
+                    width="stretch",
+                ):
+                    session_detail_dialog(
+                        int(row["subject_id"])
+                        if str(row["subject_id"]).isdigit()
+                        else row["subject_id"],
+                        row["raw_timestamp"],
+                        str(row["Subject"]),
+                        "present",
+                        teacher_id=teacher_id,
+                    )
+            with b2:
+                if st.button(
+                    f"{absent} absent",
+                    icon=":material/cancel:",
+                    width="stretch",
+                    key=f"abs_{row['subject_id']}_{session_key}",
+                    type="secondary",
+                ):
+                    session_detail_dialog(
+                        int(row["subject_id"])
+                        if str(row["subject_id"]).isdigit()
+                        else row["subject_id"],
+                        row["raw_timestamp"],
+                        str(row["Subject"]),
+                        "absent",
+                        teacher_id=teacher_id,
+                    )
+            with b3:
+                if st.button(
+                    f"{total} enrolled",
+                    icon=":material/group:",
+                    key=f"tot_{row['subject_id']}_{session_key}",
+                    type="secondary",
+                    width="stretch",
+                ):
+                    subject_roster_attendance_dialog(
+                        str(row["subject_id"]), str(row["Subject"])
+                    )
+            with b4:
+                if not session_id or delete_attendance_session is None:
+                    st.button(
+                        "Delete session",
+                        disabled=True,
+                        width="stretch",
+                        help=(
+                            "This session cannot be deleted because its session ID is unavailable."
+                            if not session_id
+                            else "Session deletion is unavailable right now."
+                        ),
+                        key=f"delete_session_unavailable_{row['subject_id']}_{session_key}",
+                    )
+                elif st.button(
+                    "Delete session",
+                    icon=":material/delete:",
+                    type="secondary",
+                    width="stretch",
+                    key=f"delete_session_{row['subject_id']}_{session_key}",
+                ):
+                    confirm_delete_attendance_session(
+                        str(session_id),
+                        str(row["Subject"]),
+                        str(row["Time"]),
+                        teacher_id,
+                    )
 
     # --- Pagination controls (Phase 1) --------------------------------------
     p_col1, p_col2, p_col3 = st.columns([1, 2, 1])

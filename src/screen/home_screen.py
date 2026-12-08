@@ -1,95 +1,126 @@
-import streamlit as st
 from pathlib import Path
+
+import streamlit as st
 
 from src.components.header import header_home
 from src.components.footer import footer_home
-from src.ui.base_layout import style_base_layout, style_bg_home, is_dark_theme
+from src.ui.base_layout import style_base_layout, style_bg_home
 from src.ui.images import image_file
 
-BASE_DIR = Path(__file__).resolve().parents[2]
+_IMG_DIR = Path(__file__).resolve().parents[2] / "img"
 
-student_img = BASE_DIR / "img" / "student.png"
-teacher_img = BASE_DIR / "img" / "teacher.png"
+# Sample session drawn in the hero: the product's own result screen,
+# rendered as HTML (illustrative rows, not real students).
+_SAMPLE_ROWS = (
+    ("Aarav Sharma", "1CS21CS004", True),
+    ("Kabir Rao", "1CS21CS022", False),
+    ("Meera Iyer", "1CS21CS031", True),
+)
+
+
+def _hero_preview() -> str:
+    rows = "".join(
+        f'<div class="sa-row"><span class="sa-dot {"sa-fill-ok" if present else "sa-fill-bad"}"></span>'
+        f'<div class="sa-row__main">{name}<div class="sa-row__sub">{usn}</div></div>'
+        f'<span class="{"sa-tone-ok" if present else "sa-tone-bad"}" style="font-size:.85rem;font-weight:600;">'
+        f'{"Present" if present else "Absent"}</span></div>'
+        for name, usn, present in _SAMPLE_ROWS
+    )
+    return (
+        '<div class="sa-card sa-preview" aria-hidden="true">'
+        '<div class="sa-card__head"><div>'
+        '<p class="sa-kicker">Session saved · 10:05</p>'
+        '<p class="sa-card__title" style="margin-top:.3rem;">Data Structures</p>'
+        '<div class="sa-card__meta"><span class="sa-badge">CS301</span><span>Section A · 3 photos</span></div>'
+        "</div>"
+        '<span class="sa-pct sa-tone-ok">91%</span></div>'
+        '<div class="sa-stats" style="margin:1rem 0 .9rem;">'
+        '<div class="sa-stat sa-stat--ok"><div class="sa-stat__value">29</div><div class="sa-stat__label">Present</div></div>'
+        '<div class="sa-stat sa-stat--bad"><div class="sa-stat__value">3</div><div class="sa-stat__label">Absent</div></div>'
+        '<div class="sa-stat"><div class="sa-stat__value">32</div><div class="sa-stat__label">Enrolled</div></div>'
+        "</div>"
+        f'<div class="sa-list" style="margin-bottom:0;">{rows}</div>'
+        "</div>"
+    )
+
+
+def _portal(kicker: str, title: str, text: str) -> str:
+    return (
+        f'<p class="sa-kicker sa-kicker--accent">{kicker}</p>'
+        f'<h2 style="margin:.35rem 0 .4rem !important;">{title}</h2>'
+        f'<p class="sa-lead" style="margin:0 0 1rem;">{text}</p>'
+    )
 
 
 def home_screen(student_page, teacher_page):
-
     style_bg_home()
     style_base_layout()
-    dark = is_dark_theme()
 
-    # ── Full-width header above the cards ───────────────────────
     header_home()
 
-    stud_title_col = "#5eead4" if dark else "#0f766e"
-    teach_title_col = "#a5b4fc" if dark else "#4f46e5"
-    student_card = (
-        "linear-gradient(145deg, rgba(15,118,110,.24), rgba(15,23,42,.20))"
-        if dark
-        else "linear-gradient(145deg, #ffffff, #f0fdfa)"
-    )
-    teacher_card = (
-        "linear-gradient(145deg, rgba(79,70,229,.25), rgba(15,23,42,.20))"
-        if dark
-        else "linear-gradient(145deg, #ffffff, #eef2ff)"
-    )
-    card_text = "#b8c8dc" if dark else "#52647a"
+    hero_text, hero_visual = st.columns([1.05, 1], gap="large", vertical_alignment="center")
+    with hero_text:
+        st.html(
+            '<div class="sa-hero">'
+            '<p class="sa-kicker">Classroom attendance</p>'
+            "<h1>Take the register from one photo of the class.</h1>"
+            '<p class="sa-lead">Teachers upload a classroom photo or record a roll call. '
+            "SmartClass matches each face or voice to the enrolled list and saves the session, "
+            "so students can check their own attendance the same day.</p>"
+            "</div>"
+        )
+    with hero_visual:
+        st.html(_hero_preview())
 
-    # ── Portal cards ────────────────────────────────────────────
-    st.html("""
-        <div style="text-align:center;max-width:610px;margin:-18px auto 30px;">
-          <p style="font-size:1.05rem;line-height:1.65;margin:0;">A calmer, faster way to run attendance—choose your workspace to get started.</p>
-        </div>
-    """)
-    col1, col2 = st.columns(2, gap="large")
-
+    col1, col2 = st.columns(2, gap="medium")
     with col1:
-        with st.container(border=True):
-            st.html(f"""<div style="background:{student_card};border:1px solid {stud_title_col}40;border-radius:16px;padding:24px;margin-bottom:18px;">
-                <div style="display:inline-flex;padding:5px 11px;border-radius:99px;background:{stud_title_col}18;color:{stud_title_col};font-size:.78rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;">Student workspace</div>
-                <h2 style="font-size:1.8rem!important;margin:17px 0 6px;color:{stud_title_col}!important;">I'm a Student</h2>
-                <p style="margin:0;color:{card_text};"></p></div>""")
-            image_col, action_col = st.columns([1, 1.35], vertical_alignment="center")
+        with st.container(border=True, height="stretch", key="sa_portal_student"):
+            image_col, text_col = st.columns([1, 2.4], vertical_alignment="center")
             with image_col:
-                # Phase 1: a missing image renders nothing, never a crash.
-                _student_img = image_file(student_img)
-                if _student_img is not None:
-                    st.image(_student_img, width=130)
-            with action_col:
-                st.caption("PERSONAL ATTENDANCE HUB")
-                st.markdown("Use Face ID to sign in securely and view your subjects in one place.")
+                img = image_file(_IMG_DIR / "student.png")
+                if img:
+                    st.image(img, width=130)
+            with text_col:
+                st.html(
+                    _portal(
+                        "Students",
+                        "Check your attendance",
+                        "Sign in with your face or a PIN, join a subject with your teacher's code, "
+                        "and see how many classes you need to reach 75%.",
+                    )
+                )
                 if st.button(
-                    "Open Student Portal",
+                    "Open student portal",
                     type="primary",
-                    icon=":material/arrow_outward:",
+                    icon=":material/arrow_forward:",
                     icon_position="right",
-                    width="stretch",
+                    key="home_open_student",
                 ):
                     st.session_state["login_type"] = "student"
                     st.switch_page(student_page)
 
     with col2:
-        with st.container(border=True):
-            st.html(f"""<div style="background:{teacher_card};border:1px solid {teach_title_col}40;border-radius:16px;padding:24px;margin-bottom:18px;">
-                <div style="display:inline-flex;padding:5px 11px;border-radius:99px;background:{teach_title_col}18;color:{teach_title_col};font-size:.78rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;">Teacher workspace</div>
-                <h2 style="font-size:1.8rem!important;margin:17px 0 6px;color:{teach_title_col}!important;">I'm a Teacher</h2>
-                <p style="margin:0;color:{card_text};"></p></div>""")
-            image_col, action_col = st.columns([1, 1.35], vertical_alignment="center")
+        with st.container(border=True, height="stretch", key="sa_portal_teacher"):
+            image_col, text_col = st.columns([1, 2.4], vertical_alignment="center")
             with image_col:
-                _teacher_img = image_file(teacher_img)
-                if _teacher_img is not None:
-                    st.image(_teacher_img, width=130)
-            with action_col:
-                st.caption("CLASSROOM COMMAND CENTER")
-                st.markdown(
-                    "Create subjects, capture attendance, and review sessions with less effort."
+                img = image_file(_IMG_DIR / "teacher.png")
+                if img:
+                    st.image(img, width=130)
+            with text_col:
+                st.html(
+                    _portal(
+                        "Teachers",
+                        "Run your classes",
+                        "Create subjects, share join codes, take attendance from photos or voice, "
+                        "and export every session as CSV.",
+                    )
                 )
                 if st.button(
-                    "Open Teacher Portal",
+                    "Open teacher portal",
                     type="primary",
-                    icon=":material/arrow_outward:",
+                    icon=":material/arrow_forward:",
                     icon_position="right",
-                    width="stretch",
+                    key="home_open_teacher",
                 ):
                     st.session_state["login_type"] = "teacher"
                     st.switch_page(teacher_page)

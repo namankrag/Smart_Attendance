@@ -11,8 +11,7 @@ from src.database.rest_db import (
     update_voice_embedding,
 )
 from src.components.dialog_attend_result import show_attendance
-from src.components.dialog_utils import dialog_banner
-from src.ui.base_layout import is_dark_theme
+from src.components.dialog_utils import dialog_banner, note
 from src.ui.worker_client import WorkerError, get_worker_client
 
 logger = logging.getLogger(__name__)
@@ -146,41 +145,24 @@ def voice_attendance(select_sub_id, teacher_id=None, subject_name: str = None):
         st.session_state[open_marker] = True
 
     dialog_banner(
-        "Voice Attendance",
-        subtitle="AI listens and identifies each student's voice",
+        "Voice attendance",
+        subtitle="Match each speaker against the stored voiceprints.",
         theme="blue"
     )
-    dark = is_dark_theme()
+    note(
+        'Ask each student to say <b>"I am present"</b> or their name while you record, '
+        "then analyze the recording.",
+        "info",
+    )
 
-    box_bg = "rgba(30, 58, 138, 0.3)" if dark else "linear-gradient(135deg, #e0f2fe, #dbeafe)"
-    box_border = "#3b82f6" if dark else "#4facfe"
-    box_text = "#93c5fd" if dark else "#1e40af"
+    audio_data = st.audio_input("Record the roll call", key="voice_rec_input")
 
-    st.markdown(f"""
-        <div style="
-            background: {box_bg};
-            border-left: 4px solid {box_border};
-            border-radius: 12px;
-            padding: 12px 16px;
-            margin-bottom: 16px;
-            font-family: Outfit, sans-serif;
-            font-size: 0.92rem;
-            color: {box_text};
-        ">
-            🎙️ Ask students to say <b>"I am present"</b> or their name.
-            Record classroom audio, then click Analyze.
-        </div>
-    """, unsafe_allow_html=True)
-
-    audio_data = st.audio_input("🎤 Record Classroom Audio", key="voice_rec_input")
-    st.markdown("<div style='margin-top: 14px;'></div>", unsafe_allow_html=True)
-
-    if st.button("🔍  Analyze Audio", width="stretch", type="primary", key="btn_analyze_audio"):
+    if st.button("Analyze recording", width="stretch", type="primary", key="btn_analyze_audio"):
         if not audio_data:
-            st.warning("⚠️ Please record audio before analyzing.")
+            st.warning("Please record audio before analyzing.")
             return
 
-        with st.spinner("🧠 AI is analyzing voice prints…"):
+        with st.spinner("Matching voices…"):
             # Phase 1: enrolments come from db.get_enrolled_students
             # (explicit columns, paginated) — never a direct
             # `select("*, students(*)")` from UI code (audit 37).
@@ -196,7 +178,7 @@ def voice_attendance(select_sub_id, teacher_id=None, subject_name: str = None):
                     break
 
             if not enroll_stud:
-                st.warning("⚠️ No students enrolled in this subject!")
+                st.warning("No students enrolled in this subject!")
                 return
 
             # Student IDs are UUID strings — use them exactly as returned.
@@ -216,7 +198,7 @@ def voice_attendance(select_sub_id, teacher_id=None, subject_name: str = None):
             ]
 
             if not candidate_dict:
-                st.error("❌ No enrolled students have voice profiles registered.")
+                st.error("No enrolled students have voice profiles registered.")
                 if missing_voiceprint_names:
                     st.warning(
                         "Students without a voiceprint: "
@@ -276,7 +258,7 @@ def voice_attendance(select_sub_id, teacher_id=None, subject_name: str = None):
                         results_session_key=key)
 
 
-@st.dialog("Re-enrol Voiceprint", width="medium")
+@st.dialog("Re-record voiceprint", width="medium")
 def voice_reenroll_dialog(student_id, *, pin_verified: bool = False):
     """Re-record a student's voice sample and update their voice_embedding.
 
@@ -292,39 +274,39 @@ def voice_reenroll_dialog(student_id, *, pin_verified: bool = False):
     Phase 1 db helper), never a direct Supabase call from UI code.
     """
     dialog_banner(
-        "Re-enrol Voiceprint",
+        "Re-record voiceprint",
         subtitle="Record a fresh voice sample to replace the stored voiceprint",
         theme="blue"
     )
 
     if not pin_verified:
         st.warning(
-            "⚠️ PIN re-authentication has not been completed for this student. "
+            "PIN re-authentication has not been completed for this student. "
             "The call site must verify the student's PIN before re-enrolment "
             "can be saved — recording below is preview-only until then."
         )
 
     audio_data = st.audio_input(
-        "🎤 Record a voice sample (e.g. say \"I am present\")",
+        "Record a voice sample (e.g. say \"I am present\")",
         key="voice_reenroll_input",
     )
 
-    if st.button("💾  Save New Voiceprint", width="stretch", type="primary",
+    if st.button("Save New Voiceprint", width="stretch", type="primary",
                  key="btn_save_voice_reenroll", disabled=not pin_verified):
         if not audio_data:
-            st.warning("⚠️ Please record a voice sample first.")
+            st.warning("Please record a voice sample first.")
             return
         with st.spinner("Processing voice sample…"):
             new_embedding = get_voice_embedding(audio_data.read())
         if not new_embedding:
-            st.error("❌ Could not extract a voiceprint from that recording. Please try again.")
+            st.error("Could not extract a voiceprint from that recording. Please try again.")
             return
         try:
             update_voice_embedding(student_id, new_embedding)
         except Exception:
             # Log the DB detail server-side; the UI gets a generic error.
             logger.exception("Failed to update voiceprint for student %s", student_id)
-            st.error("❌ Failed to update voiceprint. Please try again.")
+            st.error("Failed to update voiceprint. Please try again.")
             return
-        st.toast("✅ Voiceprint updated successfully!", icon="🎙️")
+        st.toast("Voiceprint updated successfully!")
         st.rerun()

@@ -6,7 +6,7 @@ argon2-cffi>=23.1,<24
 # Postgres driver for the FOR UPDATE SKIP LOCKED queue.
 psycopg[binary]>=3.1,<4
 supabase>=2.0,<3
-numpy>=1.26,<2
+numpy>=2,<3  # pyannote.audio 4 requires NumPy 2
 scipy>=1.11,<2
 pillow>=10.0,<11
 # ONNX Runtime for SCRFD / ArcFace-AdaFace / MiniFASNet-CDCN / AASIST.
@@ -15,5 +15,5 @@ onnxruntime>=1.17,<2
 # image (see Dockerfile.worker) and HF_TOKEN in the worker env only.
 torch>=2.2,<3
 speechbrain>=1.0,<2
-pyannote.audio>=3.1,<4
+pyannote.audio>=4,<5
 librosa>=0.10,<0.11

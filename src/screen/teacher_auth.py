@@ -12,7 +12,7 @@ from typing import Any, Dict, Tuple
 import streamlit as st
 
 from src.components.footer import footer_dashboard
-from src.components.header import header_dashboard, theme_toggle
+from src.components.header import portal_topbar
 from src.database.rest_db import (
     authenticate_teacher,
     check_login_allowed,
@@ -111,32 +111,41 @@ def register_teacher_action(
 
 
 def teacher_scrn_login():
-    c1, c2 = st.columns(2, vertical_alignment="center", gap="xxlarge")
-    with c1:
-        header_dashboard()
-    with c2:
-        b1, b2 = st.columns(2, vertical_alignment="center")
-        with b1:
-            if st.button("Go to Home", type="secondary", key="backbtn", width="stretch"):
-                st.session_state["login_type"] = None
-                st.session_state["teacher_login_type"] = "login"
-                st.rerun()
-        with b2:
-            theme_toggle("teacher_login")
+    if portal_topbar("teacher_login"):
+        st.session_state["login_type"] = None
+        st.session_state["teacher_login_type"] = "login"
+        st.rerun()
 
-    st.header("Teacher Portal Sign In", text_alignment="center")
-    st.space()
+    _, form, _ = st.columns([1, 1.5, 1])
+    with form:
+        _teacher_login_form()
+    footer_dashboard()
+
+
+def _teacher_login_form():
+    st.html(
+        '<div class="sa-page-head">'
+        '<p class="sa-kicker sa-kicker--accent">Teacher portal</p>'
+        "<h1>Sign in</h1>"
+        '<p class="sa-lead">Use the username and password you registered with.</p></div>'
+    )
 
     username = st.text_input("Username", placeholder="@username", key="teacher_login_user")
     password = st.text_input(
         "Password", type="password", placeholder="Enter Password", key="teacher_login_pwd"
     )
 
-    st.divider()
+    st.space("small")
     btn1, btn2 = st.columns(2)
 
     with btn1:
-        if st.button("Login", icon=":material/passkey:", width="stretch", key="btn_teacher_login"):
+        if st.button(
+            "Sign in",
+            type="primary",
+            icon=":material/login:",
+            width="stretch",
+            key="btn_teacher_login",
+        ):
             if username and password:
                 teacher, needs_rehash, status, ref = _authenticate_teacher(username, password)
                 if status == "limited":
@@ -167,17 +176,17 @@ def teacher_scrn_login():
                     st.session_state.user_role = "teacher"
                     st.session_state.teacher_data = _public_teacher_record(teacher)
                     st.session_state.is_logged_in = True
-                    st.toast(f"Welcome back, {teacher['name']}! 👋")
+                    st.toast(f"Welcome back, {teacher['name']}.")
                     st.rerun()
                 else:
-                    st.error("Invalid Username or Password")
+                    st.error("That username and password do not match.")
             else:
-                st.warning("Please enter username and password")
+                st.warning("Enter your username and password.")
 
     with btn2:
         if st.button(
-            "Register New Account",
-            type="primary",
+            "Create an account",
+            type="secondary",
             icon=":material/person_add:",
             width="stretch",
             key="btn_to_teacher_reg",
@@ -185,25 +194,26 @@ def teacher_scrn_login():
             st.session_state.teacher_login_type = "register"
             st.rerun()
 
+
+def teacher_scrn_register():
+    if portal_topbar("teacher_reg"):
+        st.session_state["login_type"] = None
+        st.session_state["teacher_login_type"] = "login"
+        st.rerun()
+
+    _, form, _ = st.columns([1, 1.5, 1])
+    with form:
+        _teacher_register_form()
     footer_dashboard()
 
 
-def teacher_scrn_register():
-    c1, c2 = st.columns(2, vertical_alignment="center", gap="xxlarge")
-    with c1:
-        header_dashboard()
-    with c2:
-        b1, b2 = st.columns(2, vertical_alignment="center")
-        with b1:
-            if st.button("Go to Home", type="secondary", key="backbtn", width="stretch"):
-                st.session_state["login_type"] = None
-                st.session_state["teacher_login_type"] = "login"
-                st.rerun()
-        with b2:
-            theme_toggle("teacher_reg")
-
-    st.header("Register Teacher Profile")
-    st.space()
+def _teacher_register_form():
+    st.html(
+        '<div class="sa-page-head">'
+        '<p class="sa-kicker sa-kicker--accent">Teacher portal</p>'
+        "<h1>Create your account</h1>"
+        '<p class="sa-lead">You will use this username to sign in from any device.</p></div>'
+    )
 
     username = st.text_input("Username", placeholder="@username", key="reg_teach_user")
     name = st.text_input("Full Name", placeholder="e.g. Dr. Jane Smith", key="reg_teach_name")
@@ -217,12 +227,13 @@ def teacher_scrn_register():
         key="reg_teach_pwd_confirm",
     )
 
-    st.divider()
+    st.space("small")
     btn1, btn2 = st.columns(2)
 
     with btn1:
         if st.button(
-            "Complete Registration",
+            "Create account",
+            type="primary",
             icon=":material/how_to_reg:",
             width="stretch",
             key="btn_teacher_reg_submit",
@@ -237,13 +248,11 @@ def teacher_scrn_register():
 
     with btn2:
         if st.button(
-            "Already have an account? Sign In",
-            type="primary",
+            "I have an account",
+            type="secondary",
             icon=":material/login:",
             width="stretch",
             key="btn_back_to_teacher_login",
         ):
             st.session_state.teacher_login_type = "login"
             st.rerun()
-
-    footer_dashboard()

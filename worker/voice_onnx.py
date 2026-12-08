@@ -160,12 +160,20 @@ class Diarizer:
                 "pyannote.audio is not installed in the worker image"
             ) from exc
         try:
-            self._pipeline = Pipeline.from_pretrained(
-                "pyannote/speaker-diarization-3.1", use_auth_token=token)
+            pipeline = Pipeline.from_pretrained(
+                "pyannote/speaker-diarization-3.1", token=token)
         except Exception as exc:
             raise ModelUnavailableError(
                 f"failed to load pyannote diarization: {exc}"
             ) from exc
+        # pyannote 4 returns None (not raises) when gated access is missing.
+        if pipeline is None:
+            raise ModelUnavailableError(
+                "pyannote diarization did not load: accept the terms for "
+                "pyannote/speaker-diarization-3.1 and segmentation-3.0 on "
+                "Hugging Face with the HF_TOKEN account"
+            )
+        self._pipeline = pipeline
         return self._pipeline
 
     def diarize(self, wav_16k: np.ndarray, sample_rate: int = 16000
@@ -180,7 +188,9 @@ class Diarizer:
         import torch
         waveform = torch.from_numpy(
             np.asarray(wav_16k, dtype=np.float32)).unsqueeze(0)
-        diarization = pipeline({"waveform": waveform, "sample_rate": sample_rate})
+        output = pipeline({"waveform": waveform, "sample_rate": sample_rate})
+        # pyannote 4 wraps the Annotation in DiarizeOutput.
+        diarization = getattr(output, "speaker_diarization", output)
         segments = []
         for turn, _, speaker in diarization.itertracks(yield_label=True):
             segments.append({"start": float(turn.start), "end": float(turn.end),

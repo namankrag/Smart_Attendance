@@ -1,10 +1,10 @@
 """Timestamped attendance history displayed from student subject cards."""
 
+import html
 from typing import List, Dict, Any
 import streamlit as st
 
 from src.components.dialog_utils import dialog_banner
-from src.ui.base_layout import is_dark_theme
 from src.database.timeutil import parse_iso_timestamp
 
 
@@ -26,45 +26,24 @@ def student_attendance_history(subject_name: str, logs: List[Dict[str, Any]], st
     """Render attended or absent session timeline for a student and subject."""
     present = status == "present"
     theme = "teal" if present else "pink"
-    label = "Attended Classes" if present else "Missed Classes"
-    dialog_banner(label, f"{subject_name} • Session Breakdown", theme=theme)
+    label = "Classes attended" if present else "Classes missed"
+    dialog_banner(label, subject_name, theme=theme)
 
     filtered = [log for log in logs if bool(log.get("is_present")) == present]
     filtered.sort(key=lambda log: str(log.get("timestamp") or ""), reverse=True)
 
-    dark = is_dark_theme()
-    accent = (
-        "#5eead4"
-        if present and dark
-        else "#0f766e"
-        if present
-        else "#fda4af"
-        if dark
-        else "#e11d48"
-    )
-    surface = "#17253a" if dark else "#f8fafc"
-    border = "#294058" if dark else "#dbe5f0"
-    muted = "#d3deec" if dark else "#40566f"
+    tone = "ok" if present else "bad"
 
     if not filtered:
         st.info(f"No {status} class records logged for this subject yet.")
         return
 
-    st.html(
-        f'<p style="color:{muted};font-size:.93rem;font-weight:700;margin:0 0 10px;">'
-        f"{len(filtered)} {status} session{'s' if len(filtered) != 1 else ''}</p>"
+    st.caption(f"{len(filtered)} {status.upper()} SESSION{'S' if len(filtered) != 1 else ''}")
+    rows = "".join(
+        f'<div class="sa-row"><span class="sa-dot sa-fill-{tone}"></span>'
+        f'<div class="sa-row__main">{html.escape(_format_timestamp(log.get("timestamp")))}</div>'
+        f'<span class="sa-tone-{tone}" style="font-size:.85rem;font-weight:600;">'
+        f"{'Present' if present else 'Absent'}</span></div>"
+        for log in filtered
     )
-    for index, log in enumerate(filtered, start=1):
-        timestamp = _format_timestamp(log.get("timestamp"))
-        st.html(
-            f'<div style="display:flex;align-items:center;gap:13px;background:{surface};border:1px '
-                f'solid {border};'
-            f'border-left:4px solid {accent};border-radius:12px;padding:13px 15px;margin:8px 0;">'
-            f'<div style="width:30px;height:30px;display:grid;place-items:center;border-radius:50%;'
-                f'background:{accent}20;color:{accent};font-weight:800;">{index}</div>'
-            f'<div><div style="color:{accent};font-size:.78rem;font-weight:800;text-transform:upper'
-                f'case;letter-spacing:.07em;">'
-            f"{'Present' if present else 'Absent'}</div>"
-            f'<div style="color:{muted};font-size:.94rem;margin-top:2px;">{timestamp}</div></div></'
-                f'div>'
-        )
+    st.html(f'<div class="sa-list">{rows}</div>')

@@ -2,9 +2,8 @@ import logging
 
 import streamlit as st
 from datetime import datetime
-from src.components.dialog_utils import dialog_banner
+from src.components.dialog_utils import dialog_banner, stats_strip
 from src.database.logging_utils import log_exception
-from src.ui.base_layout import is_dark_theme
 
 logger = logging.getLogger(__name__)
 
@@ -123,101 +122,23 @@ def show_attendance(
     present = sum(1 for log in logs if log.get("is_present"))
     total = len(logs)
     pct = int(present / total * 100) if total else 0
-    dark = is_dark_theme()
     missing_voiceprint_names = list(missing_voiceprint_names or [])
 
-    p_bg = "rgba(34, 197, 94, 0.15)" if dark else "linear-gradient(135deg, #43e97b22, #38f9d722)"
-    p_border = "rgba(34, 197, 94, 0.35)" if dark else "#43e97b55"
-    p_col = "#4ade80" if dark else "#22c55e"
-
-    a_bg = "rgba(239, 68, 68, 0.15)" if dark else "linear-gradient(135deg, #f5576c22, #f093fb22)"
-    a_border = "rgba(239, 68, 68, 0.35)" if dark else "#f5576c55"
-    a_col = "#f87171" if dark else "#ef4444"
-
-    pct_bg = (
-        "rgba(129, 140, 248, 0.15)" if dark else "linear-gradient(135deg, #667eea22, #764ba222)"
+    stats_strip(
+        (
+            (present, "Present", "ok"),
+            (total - present, "Absent", "bad"),
+            (f"{pct}%", "Attendance", ""),
+        )
     )
-    pct_border = "rgba(129, 140, 248, 0.35)" if dark else "#667eea55"
-    pct_col = "#818cf8" if dark else "#667eea"
-
-    lbl_col = "#94a3b8"
-
-    # ── Stats strip ────────────────────────────────────────────────
-    st.markdown(
-        f"""
-        <div style="
-            display: flex;
-            gap: 12px;
-            margin-bottom: 16px;
-        ">
-            <div style="
-                flex: 1;
-                background: {p_bg};
-                border: 1px solid {p_border};
-                border-radius: 14px;
-                padding: 14px;
-                text-align: center;
-            ">
-                <div style="font-size:1.8rem; font-weight:800; color:{p_col};">
-                    {present}
-                </div>
-                <div style="font-size:0.8rem; color:{lbl_col}; font-family:Outfit,sans-serif;">
-                    Present
-                </div>
-            </div>
-            <div style="
-                flex: 1;
-                background: {a_bg};
-                border: 1px solid {a_border};
-                border-radius: 14px;
-                padding: 14px;
-                text-align: center;
-            ">
-                <div style="font-size:1.8rem; font-weight:800; color:{a_col};">
-                    {total - present}
-                </div>
-                <div style="font-size:0.8rem; color:{lbl_col}; font-family:Outfit,sans-serif;">
-                    Absent
-                </div>
-            </div>
-            <div style="
-                flex: 1;
-                background: {pct_bg};
-                border: 1px solid {pct_border};
-                border-radius: 14px;
-                padding: 14px;
-                text-align: center;
-            ">
-                <div style="font-size:1.8rem; font-weight:800; color:{pct_col};">
-                    {pct}%
-                </div>
-                <div style="font-size:0.8rem; color:{lbl_col}; font-family:Outfit,sans-serif;">
-                    Attendance
-                </div>
-            </div>
-        </div>
-    """,
-        unsafe_allow_html=True,
-    )
-
-    st.markdown(
-        f"""
-        <p style="
-            font-family: Outfit, sans-serif;
-            font-size: 0.88rem;
-            color: {lbl_col};
-            margin-bottom: 6px;
-        ">Review student status before confirming. Once saved, records will be logged into session history.</p>
-    """,
-        unsafe_allow_html=True,
-    )
+    st.caption("Check each student below. Nothing is saved until you confirm.")
 
     # ── Students with no voiceprint: warn + list, require explicit confirm ──
     confirmed_missing = True
     if missing_voiceprint_names:
         names = ", ".join(missing_voiceprint_names)
         st.warning(
-            f"⚠️ {len(missing_voiceprint_names)} enrolled student(s) have no voiceprint "
+            f"{len(missing_voiceprint_names)} enrolled student(s) have no voiceprint "
             f"and can never be detected by voice — saving will mark them absent: {names}. "
             "Ask them to record a voice sample (or use voice re-enrolment) before saving, "
             "or confirm explicitly to proceed anyway."
@@ -233,12 +154,12 @@ def show_attendance(
 
     col1, col2 = st.columns(2)
     with col1:
-        if st.button("🗑️  Discard & Close", width="stretch"):
+        if st.button("Discard & Close", width="stretch"):
             _clear_result_state(results_session_key)
             st.rerun()
     with col2:
         if st.button(
-            "✅  Save and Confirm", type="primary", width="stretch", disabled=not confirmed_missing
+            "Save and Confirm", type="primary", width="stretch", disabled=not confirmed_missing
         ):
             try:
                 resolved_teacher_id = teacher_id
@@ -264,14 +185,14 @@ def show_attendance(
                     "method": method,
                 }
                 _clear_result_state(results_session_key)
-                st.toast("✅ Attendance saved successfully!", icon="🎉")
+                st.toast("Attendance saved successfully!")
                 st.rerun()
             except Exception:
                 # Phase 1: structured server-side log with a correlation
                 # ID; the UI gets a generic message + the reference,
                 # never a stack trace or DB error text (audit 41).
                 ref = log_exception(logger, "attendance_save_failed")
-                st.error(f"❌ Could not save attendance. Please try again. (Ref: {ref})")
+                st.error(f"Could not save attendance. Please try again. (Ref: {ref})")
 
 
 @st.dialog("Attendance Report", width="large")

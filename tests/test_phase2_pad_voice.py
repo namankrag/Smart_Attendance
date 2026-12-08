@@ -183,6 +183,18 @@ def test_diarizer_uses_injected_loader_when_token_present(tmp_path):
     assert diarizer._ensure_loaded() == "fake-pipeline"
 
 
+def test_diarizer_unwraps_pyannote4_output(tmp_path):
+    pytest.importorskip("torch")
+    core = pytest.importorskip("pyannote.core")
+    ann = core.Annotation()
+    ann[core.Segment(0.0, 1.5)] = "SPEAKER_00"
+    wrapped = type("DiarizeOutput", (), {"speaker_diarization": ann})()
+    cfg = _cfg(tmp_path, hf_token="hf_test_token")  # noqa: S106  # dummy token in a test fixture
+    diarizer = Diarizer(cfg, pipeline_loader=lambda token: lambda audio: wrapped)
+    assert diarizer.diarize(np.zeros(16000, dtype=np.float32)) == [
+        {"start": 0.0, "end": 1.5, "speaker": "SPEAKER_00"}]
+
+
 def test_aasist_missing_weights_fails_loudly(tmp_path):
     with pytest.raises(ModelUnavailableError):
         AASISTAntiSpoof(str(tmp_path / "aasist.onnx"))

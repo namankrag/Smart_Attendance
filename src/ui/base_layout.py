@@ -1,14 +1,16 @@
 """Shared visual language for the SmartClass Streamlit app.
 
-Phase 2 split: fonts/palette live in ``src/ui/theme.py``, page
-backgrounds in ``src/ui/backgrounds.py`` (re-exported here so existing
-imports keep working). This module keeps the component CSS.
+Fonts and the palette live in ``src/ui/theme.py``; page backgrounds in
+``src/ui/backgrounds.py`` (re-exported here so existing imports keep
+working). This module declares the palette as ``--sa-*`` CSS variables,
+restyles Streamlit's widgets with them, and defines the small set of
+``sa-*`` classes components use in their own markup.
 """
 
 import streamlit as st
 
 from src.ui.backgrounds import style_bg_dashboard, style_bg_home
-from src.ui.theme import is_dark_theme as _is_dark_theme, load_fonts
+from src.ui.theme import css_variables, is_dark_theme as _is_dark_theme, load_fonts
 
 __all__ = [
     "is_dark_theme",
@@ -22,521 +24,317 @@ def is_dark_theme() -> bool:
     return _is_dark_theme()
 
 
+# Buttons whose Streamlit key marks a destructive action get the danger look.
+_DANGER = (
+    '[class*="st-key-delete"]:not([class*="cancel"]) button, '
+    '[class*="delete_confirm"] button, '
+    '[class*="st-key-privacy_delete"] button, [class*="st-key-unenroll_confirm"] button, '
+    '[class*="st-key-btn_clear_photos"] button, [class*="st-key-dlg_clear_all"] button'
+)
+
+_CSS = """
+#MainMenu, footer { visibility:hidden !important; }
+[data-testid="stAppDeployButton"], [data-testid="stDecoration"] { display:none !important; }
+[data-testid="stHeader"] { background:transparent !important; }
+
+/* ── Ground and type ─────────────────────────────────────────── */
+.stApp{background:var(--sa-bg) !important;color:var(--sa-ink);}
+html, body, .stApp, .stApp input, .stApp textarea, .stApp button {
+  font-family:'IBM Plex Sans', system-ui, sans-serif;
+}
+.block-container { max-width:1120px; padding-top:1.4rem !important; padding-bottom:3rem !important; }
+:where(.stApp, [data-testid="stDialog"]) :where(p, li, label), :where([data-testid="stMarkdownContainer"]) { color:var(--sa-ink); }
+.stApp h1, .stApp h2, .stApp h3, .stApp h4 {
+  font-family:'Source Serif 4', Georgia, serif !important; color:var(--sa-ink) !important;
+  font-weight:600 !important; letter-spacing:-.015em;
+}
+.stApp h1 { font-size:clamp(1.9rem,3.6vw,2.7rem) !important; line-height:1.12 !important; }
+.stApp h2 { font-size:clamp(1.45rem,2.6vw,1.9rem) !important; line-height:1.2 !important; }
+.stApp h3 { font-size:1.2rem !important; }
+.stApp a { color:var(--sa-accent); text-underline-offset:3px; }
+.stApp code { font-family:'IBM Plex Mono', monospace; background:var(--sa-raised); color:var(--sa-ink); }
+hr, [data-testid="stDivider"] hr { border:0 !important; height:1px; background:var(--sa-line) !important; margin:1.4rem 0; }
+[data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] * {
+  color:var(--sa-muted) !important; opacity:1 !important;
+}
+:focus-visible { outline:2px solid var(--sa-accent) !important; outline-offset:2px; }
+
+/* ── Buttons: one shape, three weights, plus danger ───────────── */
+[data-testid="stButton"] > button, [data-testid="stDownloadButton"] > button,
+[data-testid="stFormSubmitButton"] > button {
+  min-height:2.75rem; border-radius:8px; padding:.5rem 1rem;
+  font-weight:600; font-size:.94rem; letter-spacing:0; box-shadow:none !important;
+  transition:background-color .15s ease, border-color .15s ease, color .15s ease, transform .08s ease;
+}
+[data-testid="stButton"] > button:active, [data-testid="stDownloadButton"] > button:active,
+[data-testid="stFormSubmitButton"] > button:active { transform:translateY(1px); }
+.stApp button[kind="primary"], .stApp button[kind="primaryFormSubmit"] {
+  background:var(--sa-accent) !important; border:1px solid var(--sa-accent) !important;
+}
+.stApp button[kind="primary"], .stApp button[kind="primary"] *,
+.stApp button[kind="primaryFormSubmit"], .stApp button[kind="primaryFormSubmit"] * { color:var(--sa-accent-ink) !important; }
+.stApp button[kind="primary"]:hover, .stApp button[kind="primaryFormSubmit"]:hover {
+  background:var(--sa-accent-hover) !important; border-color:var(--sa-accent-hover) !important;
+}
+.stApp button[kind="secondary"], .stApp button[kind="secondaryFormSubmit"],
+[data-testid="stDownloadButton"] > button {
+  background:var(--sa-surface) !important; border:1px solid var(--sa-line-strong) !important;
+}
+.stApp button[kind="secondary"], .stApp button[kind="secondary"] *,
+.stApp button[kind="secondaryFormSubmit"], .stApp button[kind="secondaryFormSubmit"] *,
+[data-testid="stDownloadButton"] > button, [data-testid="stDownloadButton"] > button * { color:var(--sa-ink) !important; }
+.stApp button[kind="secondary"]:hover, .stApp button[kind="secondaryFormSubmit"]:hover,
+[data-testid="stDownloadButton"] > button:hover { border-color:var(--sa-ink) !important; background:var(--sa-raised) !important; }
+.stApp button[kind="tertiary"] { background:transparent !important; border:1px solid transparent !important; }
+.stApp button[kind="tertiary"], .stApp button[kind="tertiary"] * { color:var(--sa-accent) !important; }
+.stApp button[kind="tertiary"]:hover { background:var(--sa-accent-soft) !important; }
+__DANGER__ { background:var(--sa-surface) !important; border:1px solid var(--sa-bad) !important; }
+__DANGER_TEXT__ { color:var(--sa-bad) !important; }
+__DANGER_HOVER__ { background:var(--sa-bad-soft) !important; }
+.stApp button:disabled, .stApp button[disabled] { opacity:.45 !important; cursor:not-allowed !important; transform:none !important; }
+
+/* ── Fields ───────────────────────────────────────────────────── */
+[data-testid="stTextInputRootElement"], [data-testid="stNumberInputContainer"],
+[data-testid="stTextArea"] textarea, [data-baseweb="select"] > div, [data-testid="stDateInput"] [data-baseweb="input"] {
+  background:var(--sa-surface) !important; border:1px solid var(--sa-line-strong) !important;
+  border-radius:8px !important; box-shadow:none !important;
+}
+[data-testid="stTextInputRootElement"] > div, [data-baseweb="base-input"], [data-baseweb="input"] > div {
+  background:transparent !important;
+}
+.stApp input, .stApp textarea { color:var(--sa-ink) !important; -webkit-text-fill-color:var(--sa-ink) !important; caret-color:var(--sa-accent); }
+.stApp input::placeholder, .stApp textarea::placeholder { color:var(--sa-muted) !important; -webkit-text-fill-color:var(--sa-muted) !important; opacity:1; }
+[data-testid="stTextInputRootElement"]:focus-within, [data-baseweb="select"]:focus-within > div,
+[data-testid="stTextArea"] textarea:focus {
+  border-color:var(--sa-accent) !important; box-shadow:0 0 0 3px var(--sa-accent-soft) !important;
+}
+[data-testid="stWidgetLabel"], [data-testid="stWidgetLabel"] * { color:var(--sa-ink) !important; font-weight:600 !important; font-size:.9rem !important; }
+[data-testid="stTextInputRootElement"] button { background:transparent !important; border:0 !important; }
+[data-testid="stTextInputRootElement"] button *, [data-baseweb="select"] svg { color:var(--sa-muted) !important; fill:var(--sa-muted) !important; }
+[data-baseweb="select"] span, [data-baseweb="select"] div { color:var(--sa-ink); }
+[data-baseweb="popover"] ul, [data-baseweb="popover"] [role="listbox"], [data-baseweb="menu"] {
+  background:var(--sa-surface) !important; border:1px solid var(--sa-line) !important; border-radius:8px !important;
+}
+[data-baseweb="popover"] li, [data-baseweb="popover"] li * { color:var(--sa-ink) !important; background:transparent; }
+[data-baseweb="popover"] li:hover, [data-baseweb="popover"] li[aria-selected="true"] { background:var(--sa-accent-soft) !important; }
+/* Streamlit 1.6x+ builds selectboxes with React Aria: match by role, not class. */
+[data-testid="stSelectbox"] [role="group"], [data-testid="stMultiSelect"] [role="group"] {
+  background:var(--sa-surface) !important; border:1px solid var(--sa-line-strong) !important;
+  border-radius:8px !important; box-shadow:none !important;
+}
+[data-testid="stSelectbox"] [role="group"]:focus-within { border-color:var(--sa-accent) !important; box-shadow:0 0 0 3px var(--sa-accent-soft) !important; }
+[data-testid="stSelectbox"] [role="group"] *, [data-testid="stSelectbox"] svg { color:var(--sa-ink) !important; }
+[data-testid="stSelectbox"] [role="group"] button { background:transparent !important; border:0 !important; box-shadow:none !important; }
+div:has(> [role="listbox"]) { background:var(--sa-surface) !important; border:1px solid var(--sa-line) !important; border-radius:8px !important; }
+[role="listbox"] [role="option"], [role="listbox"] [role="option"] * { color:var(--sa-ink) !important; }
+[role="listbox"] [role="option"][data-focused], [role="listbox"] [role="option"][data-hovered],
+[role="listbox"] [role="option"][aria-selected="true"] { background:var(--sa-accent-soft) !important; }
+[data-baseweb="calendar"], [data-baseweb="calendar"] div { background:var(--sa-surface) !important; color:var(--sa-ink) !important; }
+[data-testid="stCheckbox"] label span, [data-testid="stCheckbox"] p { color:var(--sa-ink) !important; }
+
+/* ── Tabs, expanders, containers ──────────────────────────────── */
+[data-baseweb="tab-list"] { gap:.25rem; border-bottom:1px solid var(--sa-line); }
+[data-baseweb="tab"] { background:transparent !important; padding:.6rem .9rem !important; }
+[data-baseweb="tab"] p { color:var(--sa-muted) !important; font-weight:600 !important; font-size:.95rem !important; }
+[data-baseweb="tab"][aria-selected="true"] p { color:var(--sa-ink) !important; }
+[data-baseweb="tab-highlight"] { background:var(--sa-accent) !important; height:2px !important; }
+[data-baseweb="tab-border"] { display:none; }
+[data-testid="stExpander"] details { background:var(--sa-surface); border:1px solid var(--sa-line) !important; border-radius:10px !important; }
+[data-testid="stExpander"] summary, [data-testid="stExpander"] summary * { color:var(--sa-ink) !important; fill:var(--sa-ink) !important; }
+[data-testid="stExpander"] summary:hover { background:var(--sa-raised); }
+/* Bordered and keyed st.containers carry the scroll attribute; layout-only keyed ones are excluded. */
+[data-testid="stVerticalBlock"][data-test-scroll-behavior]:not([class*="st-key-sa_narrow"]):not([class*="st-key-sa_topbar"]) {
+  background:var(--sa-surface); border-color:var(--sa-line) !important; border-radius:12px !important;
+}
+
+/* ── Media inputs ─────────────────────────────────────────────── */
+[data-testid="stFileUploader"] section, [data-testid="stFileUploaderDropzone"], [data-testid="stCameraInput"],
+[data-testid="stAudioInput"] {
+  background:var(--sa-surface) !important; border:1px dashed var(--sa-line-strong) !important; border-radius:10px !important;
+}
+[data-testid="stFileUploader"] *, [data-testid="stCameraInput"] *, [data-testid="stAudioInput"] * { color:var(--sa-ink); }
+[data-testid="stFileUploader"] small, [data-testid="stFileUploaderDropzoneInstructions"] span { color:var(--sa-muted) !important; }
+[data-testid="stFileUploader"] button, [data-testid="stCameraInput"] button {
+  background:var(--sa-surface) !important; border:1px solid var(--sa-line-strong) !important;
+  border-radius:8px !important; box-shadow:none !important;
+}
+[data-testid="stFileUploader"] button *, [data-testid="stCameraInput"] button * { color:var(--sa-ink) !important; fill:var(--sa-ink) !important; }
+[data-testid="stImage"] img, [data-testid="stCameraInput"] img, [data-testid="stCameraInput"] video { border-radius:8px; }
+
+/* ── Feedback ─────────────────────────────────────────────────── */
+[data-testid="stAlertContainer"] { border-radius:10px !important; border:1px solid var(--sa-line); background:var(--sa-surface) !important; }
+[data-testid="stAlertContainer"] * { color:var(--sa-ink) !important; }
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentSuccess"]) { background:var(--sa-ok-soft) !important; border-color:var(--sa-ok); }
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentInfo"]) { background:var(--sa-info-soft) !important; border-color:var(--sa-info); }
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentWarning"]) { background:var(--sa-warn-soft) !important; border-color:var(--sa-warn); }
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentError"]) { background:var(--sa-bad-soft) !important; border-color:var(--sa-bad); }
+[data-testid="stAlertContentSuccess"] svg { color:var(--sa-ok) !important; fill:var(--sa-ok) !important; }
+[data-testid="stAlertContentInfo"] svg { color:var(--sa-info) !important; fill:var(--sa-info) !important; }
+[data-testid="stAlertContentWarning"] svg { color:var(--sa-warn) !important; fill:var(--sa-warn) !important; }
+[data-testid="stAlertContentError"] svg { color:var(--sa-bad) !important; fill:var(--sa-bad) !important; }
+[data-testid="stToast"] { background:var(--sa-surface) !important; border:1px solid var(--sa-line); border-radius:10px; }
+[data-testid="stToast"] * { color:var(--sa-ink) !important; }
+[data-testid="stSpinner"] * { color:var(--sa-muted) !important; }
+[data-testid="stTooltipContent"], [data-baseweb="tooltip"] div { background:var(--sa-ink) !important; color:var(--sa-bg) !important; }
+[data-testid="stDataFrame"], [data-testid="stTable"] { border:1px solid var(--sa-line); border-radius:10px; overflow:hidden; }
+[data-testid="stTable"] table, [data-testid="stTable"] th, [data-testid="stTable"] td { color:var(--sa-ink) !important; border-color:var(--sa-line) !important; background:var(--sa-surface); }
+
+/* ── Dialogs ──────────────────────────────────────────────────── */
+[data-testid="stDialog"] [role="dialog"] {
+  background:var(--sa-surface) !important; border:1px solid var(--sa-line) !important;
+  border-radius:14px !important; box-shadow:0 24px 64px var(--sa-shadow) !important;
+}
+[data-testid="stDialog"] [role="dialog"] > div { background:transparent !important; }
+[data-testid="stDialog"] { background:rgba(10,12,14,.55) !important; }
+[data-testid="stDialog"] div:has(> [role="dialog"]) { background:transparent !important; box-shadow:none !important; }
+/* The built-in title duplicates the sa-dialog-head heading: hide it visually, keep it for screen readers. */
+[data-testid="stDialog"] [role="dialog"] h2:not([data-testid="stMarkdownContainer"] h2) {
+  position:absolute !important; width:1px !important; height:1px !important; overflow:hidden !important;
+  clip:rect(0 0 0 0) !important; white-space:nowrap !important; margin:0 !important; padding:0 !important;
+}
+[data-testid="stDialog"] h2 { font-size:1.3rem !important; }
+/* Hiding the title collapses the header, so the dialog banner overlaps the close button: lift it above. */
+[data-testid="stDialog"] button[aria-label*="close" i] {
+  background:transparent !important; border:0 !important; box-shadow:none !important;
+  position:relative; z-index:5;
+}
+[data-testid="stDialog"] button[aria-label*="close" i] * { color:var(--sa-ink) !important; fill:var(--sa-ink) !important; }
+[data-testid="stDialog"] [data-testid="stCodeBlock"], [data-testid="stDialog"] pre {
+  background:var(--sa-raised) !important; border:1px solid var(--sa-line) !important; border-radius:8px !important;
+}
+[data-testid="stDialog"] pre * { color:var(--sa-ink) !important; }
+
+/* ── Sidebar ──────────────────────────────────────────────────── */
+[data-testid="stSidebar"] { background:var(--sa-surface) !important; border-right:1px solid var(--sa-line) !important; }
+[data-testid="stSidebar"] *:not(button):not(button *):not(svg):not(svg *) { color:var(--sa-ink); }
+[data-testid="stSidebar"] [data-testid="stCaptionContainer"] * {
+  font-family:'IBM Plex Mono', monospace !important; font-size:.72rem !important; letter-spacing:.08em; color:var(--sa-muted) !important;
+}
+[data-testid="stSidebar"] [data-testid="stButton"] > button { justify-content:flex-start; margin-bottom:.15rem; }
+[data-testid="stSidebar"] [data-testid="stButton"] > button > div { justify-content:flex-start; width:100%; }
+/* :hover listed too, or the generic primary hover rule wins and paints green text on green. */
+[data-testid="stSidebar"] button[kind="primary"], [data-testid="stSidebar"] button[kind="primary"]:hover {
+  background:var(--sa-accent-soft) !important; border-color:transparent !important;
+}
+[data-testid="stSidebar"] button[kind="primary"], [data-testid="stSidebar"] button[kind="primary"] * { color:var(--sa-accent) !important; }
+[data-testid="stSidebar"] button[kind="tertiary"], [data-testid="stSidebar"] button[kind="tertiary"] * { color:var(--sa-ink) !important; }
+[data-testid="stSidebar"] button[kind="tertiary"]:hover { background:var(--sa-raised) !important; }
+[data-testid="stSidebarCollapsedControl"] button, [data-testid="stExpandSidebarButton"],
+[data-testid="stSidebarCollapseButton"] button {
+  background:var(--sa-surface) !important; border:1px solid var(--sa-line-strong) !important; border-radius:8px !important;
+}
+[data-testid="stSidebarCollapsedControl"] svg, [data-testid="stExpandSidebarButton"] svg,
+[data-testid="stSidebarCollapseButton"] svg { color:var(--sa-ink) !important; fill:var(--sa-ink) !important; }
+
+/* ── Home portal cards: fill the equal-height card, pin the button to the bottom ── */
+:is(.st-key-sa_portal_student, .st-key-sa_portal_teacher) > [data-testid="stLayoutWrapper"] { flex:1; }
+:is(.st-key-sa_portal_student, .st-key-sa_portal_teacher) [data-testid="stHorizontalBlock"] { height:100%; }
+:is(.st-key-sa_portal_student, .st-key-sa_portal_teacher) [data-testid="stColumn"] { display:flex; flex-direction:column; }
+:is(.st-key-sa_portal_student, .st-key-sa_portal_teacher) [data-testid="stColumn"] > [data-testid="stVerticalBlock"] { flex:1; }
+:is(.st-key-sa_portal_student, .st-key-sa_portal_teacher) [data-testid="stElementContainer"]:has([data-testid="stButton"]) { margin-top:auto; }
+
+/* ── sa-* building blocks used by components ──────────────────── */
+.sa-kicker { font-family:'IBM Plex Mono', monospace; font-size:.74rem; font-weight:600; letter-spacing:.09em;
+  text-transform:uppercase; color:var(--sa-muted); margin:0; }
+.sa-kicker--accent { color:var(--sa-accent); }
+.sa-lead { color:var(--sa-muted) !important; font-size:1.02rem; line-height:1.6; margin:.35rem 0 0; max-width:62ch; }
+.sa-badge { display:inline-block; font-family:'IBM Plex Mono', monospace; font-size:.8rem; font-weight:600;
+  padding:.15rem .5rem; border-radius:6px; background:var(--sa-raised); color:var(--sa-ink);
+  border:1px solid var(--sa-line); }
+.sa-page-head { margin:.4rem 0 1.4rem; }
+.sa-page-head h1, .sa-page-head h2 { margin:.3rem 0 0 !important; padding:0 !important; }
+
+.sa-note { border:1px solid var(--sa-line); background:var(--sa-raised); color:var(--sa-ink);
+  border-radius:10px; padding:.85rem 1rem; margin:0 0 1rem; line-height:1.55; }
+.sa-note b, .sa-note strong { color:inherit; }
+.sa-note--ok { background:var(--sa-ok-soft); border-color:var(--sa-ok); }
+.sa-note--bad { background:var(--sa-bad-soft); border-color:var(--sa-bad); }
+.sa-note--warn { background:var(--sa-warn-soft); border-color:var(--sa-warn); }
+.sa-note--info { background:var(--sa-info-soft); border-color:var(--sa-info); }
+.sa-note p { margin:0; color:var(--sa-ink) !important; }
+.sa-note .sa-note__title { font-weight:700; margin-bottom:.2rem; }
+
+.sa-empty { text-align:center; padding:2.2rem 1.2rem; border:1px dashed var(--sa-line-strong);
+  border-radius:12px; background:var(--sa-surface); margin:.6rem 0 1rem; }
+.sa-empty__title { font-family:'Source Serif 4', Georgia, serif; font-size:1.15rem; font-weight:600; color:var(--sa-ink); margin:0 0 .3rem; }
+.sa-empty__text { color:var(--sa-muted) !important; font-size:.94rem; margin:0 auto; max-width:46ch; }
+
+.sa-stats { display:flex; flex-wrap:wrap; gap:0;
+  background:var(--sa-surface); border:1px solid var(--sa-line); border-radius:12px; overflow:hidden; margin:1rem 0 1.4rem; }
+.sa-stat { flex:1 1 118px; background:var(--sa-surface); padding:1rem 1.1rem; box-shadow:1px 0 0 var(--sa-line), 0 1px 0 var(--sa-line); }
+.sa-stat__value { font-family:'IBM Plex Mono', monospace; font-size:1.65rem; font-weight:600; color:var(--sa-ink); line-height:1.1; }
+.sa-stat__label { font-size:.8rem; color:var(--sa-muted); margin-top:.3rem; }
+.sa-stat--ok .sa-stat__value { color:var(--sa-ok); }
+.sa-stat--bad .sa-stat__value { color:var(--sa-bad); }
+
+.sa-card { background:var(--sa-surface); border:1px solid var(--sa-line); border-radius:12px;
+  padding:1.15rem 1.25rem; margin:0 0 .75rem; transition:border-color .15s ease; }
+.sa-card:hover { border-color:var(--sa-line-strong); }
+.sa-card__head { display:flex; justify-content:space-between; align-items:flex-start; gap:.75rem; flex-wrap:wrap; }
+.sa-card__title { font-family:'Source Serif 4', Georgia, serif; font-size:1.2rem; font-weight:600; color:var(--sa-ink); margin:0 0 .35rem; line-height:1.25; }
+.sa-card__meta { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; color:var(--sa-muted); font-size:.88rem; }
+.sa-facts { display:flex; flex-wrap:wrap; gap:.4rem 1.4rem; margin:.9rem 0 0; padding:.8rem 0 0; border-top:1px solid var(--sa-line); }
+.sa-fact { font-size:.88rem; color:var(--sa-muted); }
+.sa-fact b { font-family:'IBM Plex Mono', monospace; font-weight:600; color:var(--sa-ink); margin-right:.3rem; }
+.sa-pct { font-family:'IBM Plex Mono', monospace; font-size:1.35rem; font-weight:600; }
+.sa-meter { height:6px; border-radius:99px; background:var(--sa-raised); border:1px solid var(--sa-line); overflow:hidden; margin-top:.85rem; }
+.sa-meter > span { display:block; height:100%; border-radius:99px; }
+.sa-tone-ok { color:var(--sa-ok) !important; } .sa-fill-ok { background:var(--sa-ok); }
+.sa-tone-warn { color:var(--sa-warn) !important; } .sa-fill-warn { background:var(--sa-warn); }
+.sa-tone-bad { color:var(--sa-bad) !important; } .sa-fill-bad { background:var(--sa-bad); }
+
+.sa-list { border:1px solid var(--sa-line); border-radius:10px; overflow:hidden; margin:.4rem 0 .8rem; }
+.sa-row { display:flex; align-items:center; gap:.75rem; padding:.7rem .9rem; background:var(--sa-surface);
+  border-bottom:1px solid var(--sa-line); color:var(--sa-ink); font-size:.94rem; }
+.sa-row:last-child { border-bottom:0; }
+.sa-dot { width:8px; height:8px; border-radius:50%; flex:none; }
+.sa-row__main { flex:1; min-width:0; }
+.sa-row__sub { color:var(--sa-muted); font-size:.84rem; }
+
+.sa-dialog-head { border-top:3px solid var(--sa-tone, var(--sa-accent)); margin:-.25rem 0 1.1rem; padding:.9rem 0 .2rem; }
+.sa-dialog-head h2 { margin:0 !important; padding:0 !important; font-size:1.35rem !important; }
+.sa-dialog-head p { margin:.3rem 0 0 !important; color:var(--sa-muted) !important; font-size:.94rem; }
+
+.sa-hero { padding:1rem 0; }
+[class*="st-key-sa_narrow"] { max-width:640px; margin:0 auto; width:100%; }
+.sa-hero h1 { margin:.6rem 0 0 !important; padding:0 !important; font-size:clamp(2.1rem,4.4vw,3.4rem) !important; line-height:1.06 !important; max-width:16ch; }
+.sa-hero .sa-lead { font-size:1.08rem; margin-top:1rem; }
+.sa-preview { box-shadow:0 18px 48px var(--sa-shadow); margin:.4rem 0 1.2rem; }
+
+.sa-brand { display:flex; align-items:center; gap:.6rem; text-decoration:none; }
+.sa-brand img { height:32px; width:32px; border-radius:8px; object-fit:contain; background:#fff; padding:2px; border:1px solid var(--sa-line); }
+.sa-brand span { font-family:'Source Serif 4', Georgia, serif; font-size:1.25rem; font-weight:700; color:var(--sa-ink); letter-spacing:-.01em; }
+.sa-footer { margin-top:3.5rem; padding-top:1.1rem; border-top:1px solid var(--sa-line);
+  display:flex; align-items:center; justify-content:space-between; gap:1rem; flex-wrap:wrap; }
+.sa-footer p { margin:0; color:var(--sa-muted) !important; font-size:.85rem; }
+.sa-footer img { height:26px; width:26px; object-fit:contain; vertical-align:middle; margin-left:.45rem; background:#fff; border-radius:6px; padding:1px; }
+
+/* ── Small screens ────────────────────────────────────────────── */
+@media (max-width: 640px) {
+  .block-container { padding:3.4rem .9rem 2.5rem !important; }
+  /* Rows of short actions stay two to a line instead of stacking. */
+  [class*="st-key-sa_actions"] [data-testid="stHorizontalBlock"] { flex-wrap:wrap !important; gap:.5rem !important; }
+  [class*="st-key-sa_actions"] [data-testid="stColumn"] { flex:1 1 calc(50% - .5rem) !important; min-width:calc(50% - .5rem) !important; width:auto !important; }
+  .stApp h1 { font-size:1.75rem !important; }
+  [data-testid="stButton"] > button, [data-testid="stDownloadButton"] > button { min-height:3rem; }
+  [data-testid="stDialog"] [role="dialog"] { width:calc(100vw - 1rem) !important; max-width:calc(100vw - 1rem) !important; margin:.5rem !important; }
+  .sa-stat { flex-basis:40%; padding:.8rem .85rem; }
+  .sa-preview { display:none; }
+  .sa-card { padding:1rem; }
+  .sa-footer { justify-content:center; text-align:center; }
+}
+"""
+
+
 def style_base_layout() -> None:
     """Style Streamlit primitives once so screens and dialogs stay cohesive."""
-    # Phase 2.1: fonts via a <link> tag (src/ui/theme.py), never @import.
+    # Fonts via a <link> tag (src/ui/theme.py), never @import.
     load_fonts()
-    dark = is_dark_theme()
-    c = (
-        {
-            "surface": "#101c2d",
-            "text": "#f4f8ff",
-            "muted": "#c3d0e1",
-            "line": "#38526e",
-            "field": "#0c1727",
-            "primary": "#0f9b8e",
-            "primary_deep": "#0f766e",
-            "accent": "#818cf8",
-            "danger": "#fb7185",
-            "shadow": "rgba(0,0,0,.32)",
-            "dialog": "#101c2d",
-            "select_icon_filter": "invert(1) brightness(1.5"
-                ")",  # Invert dark icons to light in dark mode
-            # ── Button palette (dark) ──
-            # Primary: electric violet → hot pink
-            "btn_primary": "linear-gradient(135deg,#a855f7 0%,#ec4899 50%,#f97316 100%)",
-            "btn_primary_size": "200% 200%",
-            "btn_primary_pos": "0% 50%",
-            "btn_primary_pos_h": "100% 50%",
-            "btn_primary_glow": "0 0 0 0 rgba(168,85,247,0)",
-            "btn_primary_glow_h": "0 0 22px 4px rgba(168,85,247,.55), 0 6px 24px rgba(236,72,153,.4"
-                "5)",
-            "btn_primary_glow_a": "0 0 14px 2px rgba(168,85,247,.7), 0 4px 14px rgba(236,72,153,.6"
-                ")",
-            "btn_primary_text": "#ffffff",
-            # Default: cyan → emerald
-            "btn_default": "linear-gradient(135deg,#06b6d4 0%,#10b981 100%)",
-            "btn_default_size": "200% 200%",
-            "btn_default_pos": "0% 50%",
-            "btn_default_pos_h": "100% 50%",
-            "btn_default_glow": "0 0 0 0 rgba(6,182,212,0)",
-            "btn_default_glow_h": "0 0 20px 4px rgba(6,182,212,.5), 0 6px 20px rgba(16,185,129,.4)",
-            "btn_default_glow_a": "0 0 12px 2px rgba(6,182,212,.65), 0 4px 12px rgba(16,185,129,.55"
-                ")",
-            "btn_default_text": "#ffffff",
-            # Secondary: amber → orange → red
-            "btn_secondary": "linear-gradient(135deg,#fbbf24 0%,#f97316 50%,#ef4444 100%)",
-            "btn_secondary_size": "200% 200%",
-            "btn_secondary_pos": "0% 50%",
-            "btn_secondary_pos_h": "100% 50%",
-            "btn_secondary_glow": "0 0 0 0 rgba(251,191,36,0)",
-            "btn_secondary_glow_h": "0 0 20px 4px rgba(251,191,36,.5), 0 6px 20px rgba(239,68,68,.4"
-                ")",
-            "btn_secondary_glow_a": "0 0 12px 2px rgba(251,191,36,.65), 0 4px 12px rgba(239,68,68,."
-                "55)",
-            "btn_secondary_text": "#1a0a00",
-            # Tertiary: teal glass outline with shimmer
-            "btn_tertiary_bg": "rgba(6,182,212,.10)",
-            "btn_tertiary_bg_h": "rgba(6,182,212,.22)",
-            "btn_tertiary_border": "#22d3ee",
-            "btn_tertiary_glow_h": "0 0 16px 3px rgba(34,211,238,.4)",
-            "btn_tertiary_text": "#67e8f9",
-        }
-        if dark
-        else {
-            "surface": "rgba(255,255,255,.88)",
-            "text": "#10243e",
-            "muted": "#475b73",
-            "line": "#cbd8e6",
-            "field": "#ffffff",
-            "primary": "#0f766e",
-            "primary_deep": "#115e59",
-            "accent": "#4f46e5",
-            "danger": "#e11d48",
-            "shadow": "rgba(15,23,42,.10)",
-            "dialog": "#ffffff",
-            "select_icon_filter": "none",  # No filter needed in light mode
-            # ── Button palette (light) ──
-            # Primary: indigo → purple → pink
-            "btn_primary": "linear-gradient(135deg,#6366f1 0%,#a855f7 50%,#ec4899 100%)",
-            "btn_primary_size": "200% 200%",
-            "btn_primary_pos": "0% 50%",
-            "btn_primary_pos_h": "100% 50%",
-            "btn_primary_glow": "0 0 0 0 rgba(99,102,241,0)",
-            "btn_primary_glow_h": "0 0 20px 4px rgba(99,102,241,.40), 0 6px 20px rgba(168,85,247,.3"
-                "0)",
-            "btn_primary_glow_a": "0 0 12px 2px rgba(99,102,241,.55), 0 4px 12px rgba(168,85,247,.4"
-                "5)",
-            "btn_primary_text": "#ffffff",
-            # Default: sky → teal
-            "btn_default": "linear-gradient(135deg,#38bdf8 0%,#2dd4bf 100%)",
-            "btn_default_size": "200% 200%",
-            "btn_default_pos": "0% 50%",
-            "btn_default_pos_h": "100% 50%",
-            "btn_default_glow": "0 0 0 0 rgba(56,189,248,0)",
-            "btn_default_glow_h": "0 0 18px 4px rgba(56,189,248,.38), 0 6px 18px rgba(45,212,191,.3"
-                "0)",
-            "btn_default_glow_a": "0 0 10px 2px rgba(56,189,248,.50), 0 4px 10px rgba(45,212,191,.4"
-                "0)",
-            "btn_default_text": "#ffffff",
-            # Secondary: rose → orange
-            "btn_secondary": "linear-gradient(135deg,#f43f5e 0%,#fb923c 100%)",
-            "btn_secondary_size": "200% 200%",
-            "btn_secondary_pos": "0% 50%",
-            "btn_secondary_pos_h": "100% 50%",
-            "btn_secondary_glow": "0 0 0 0 rgba(244,63,94,0)",
-            "btn_secondary_glow_h": "0 0 18px 4px rgba(244,63,94,.35), 0 6px 18px rgba(251,146,60,."
-                "28)",
-            "btn_secondary_glow_a": "0 0 10px 2px rgba(244,63,94,.48), 0 4px 10px rgba(251,146,60,."
-                "38)",
-            "btn_secondary_text": "#ffffff",
-            # Tertiary: sky-teal glass outline
-            "btn_tertiary_bg": "rgba(14,165,233,.08)",
-            "btn_tertiary_bg_h": "rgba(14,165,233,.18)",
-            "btn_tertiary_border": "#0ea5e9",
-            "btn_tertiary_glow_h": "0 0 14px 3px rgba(14,165,233,.30)",
-            "btn_tertiary_text": "#0369a1",
-        }
+    # Dialogs render outside .stApp, so every ".stApp <x>" rule also covers them.
+    css = (
+        _CSS.replace(".stApp ", ':is(.stApp, [data-testid="stDialog"]) ')
+        .replace("__DANGER_TEXT__", ", ".join(f"{s}, {s} *" for s in _DANGER.split(", ")))
+        .replace("__DANGER_HOVER__", ", ".join(f"{s}:hover" for s in _DANGER.split(", ")))
+        .replace("__DANGER__", _DANGER)
     )
-    st.html(f"""
-    <style>
-      #MainMenu, footer {{ visibility:hidden !important; }}
-      [data-testid="stAppDeployButton"] {{ display:none !important; }}
-      [data-testid="stHeader"] {{ background: transparent !important; background-color: transparent !important; }}
-      [data-testid="stDecoration"] {{ display: none !important; }}
-
-      html, body, [class*="css"] {{ font-family:'DM Sans',sans-serif; }}
-      .block-container {{ max-width:1180px; padding-top:2rem; padding-bottom:2.5rem; }}
-      .stApp, .stApp p, .stApp label, .stApp span {{ color:{c["text"]}; }}
-      h1, h2, h3 {{ font-family:'Manrope',sans-serif !important; color:{c["text"]} !important; letter-spacing:-.035em; }}
-      h1 {{ font-size:clamp(2rem,4vw,3.1rem) !important; line-height:1.08 !important; }}
-      h2 {{ font-size:clamp(1.45rem,2.8vw,2.05rem) !important; }}
-      h3 {{ font-size:1.18rem !important; }}
-      .stApp p {{ color:{c["muted"]}; }}
-      hr {{ border:0; height:1px; background:{c["line"]}; margin:1.55rem 0; }}
-
-      /* ══════════════════════════════════════════════════════
-         BUTTON ANIMATIONS
-      ══════════════════════════════════════════════════════ */
-      @keyframes btn-shimmer {{
-        0%   {{ background-position: 0% 50%; }}
-        50%  {{ background-position: 100% 50%; }}
-        100% {{ background-position: 0% 50%; }}
-      }}
-      @keyframes btn-pulse-primary {{
-        0%, 100% {{ box-shadow: {c["btn_primary_glow"]}; }}
-        50%       {{ box-shadow: {c["btn_primary_glow_a"]}; }}
-      }}
-      @keyframes btn-pulse-default {{
-        0%, 100% {{ box-shadow: {c["btn_default_glow"]}; }}
-        50%       {{ box-shadow: {c["btn_default_glow_a"]}; }}
-      }}
-      @keyframes btn-pulse-secondary {{
-        0%, 100% {{ box-shadow: {c["btn_secondary_glow"]}; }}
-        50%       {{ box-shadow: {c["btn_secondary_glow_a"]}; }}
-      }}
-
-      /* ── Base shared button reset ── */
-      [data-testid="stButton"] > button {{
-        width:100%; min-height:2.75rem;
-        border-radius:.85rem; padding:.55rem 1.1rem;
-        font-family:'DM Sans',sans-serif; font-weight:700; font-size:.92rem;
-        letter-spacing:.01em;
-        border:none; outline:none; cursor:pointer;
-        position:relative; overflow:hidden;
-        background-size:{c["btn_primary_size"]};
-        transition: transform .2s cubic-bezier(.34,1.56,.64,1),
-                    box-shadow .22s ease,
-                    background-position .6s ease,
-                    filter .2s ease;
-      }}
-      /* Shimmer overlay pseudo-element */
-      [data-testid="stButton"] > button::before {{
-        content:'';
-        position:absolute; inset:0;
-        background: linear-gradient(110deg,
-          rgba(255,255,255,0) 30%,
-          rgba(255,255,255,.22) 50%,
-          rgba(255,255,255,0) 70%);
-        transform: translateX(-100%);
-        transition: transform .55s ease;
-        pointer-events:none; z-index:1;
-      }}
-      [data-testid="stButton"] > button:hover::before {{
-        transform: translateX(100%);
-      }}
-      /* Press-down effect */
-      [data-testid="stButton"] > button:active {{
-        transform: translateY(1px) scale(.975) !important;
-      }}
-
-      /* ── Default (no type) — cyan → emerald ── */
-      [data-testid="stButton"] > button:not([kind]) {{
-        background: {c["btn_default"]};
-        background-size: {c["btn_default_size"]};
-        background-position: {c["btn_default_pos"]};
-        box-shadow: {c["btn_default_glow"]};
-      }}
-      [data-testid="stButton"] > button:not([kind]),
-      [data-testid="stButton"] > button:not([kind]) * {{
-        color:{c["btn_default_text"]} !important; fill:{c["btn_default_text"]} !important;
-      }}
-      [data-testid="stButton"] > button:not([kind]):hover {{
-        background-position: {c["btn_default_pos_h"]};
-        transform: translateY(-3px) scale(1.015);
-        box-shadow: {c["btn_default_glow_h"]};
-        filter: brightness(1.08);
-      }}
-      [data-testid="stButton"] > button:not([kind]):focus-visible {{
-        animation: btn-pulse-default 1.6s ease-in-out infinite;
-      }}
-
-      /* ── Primary — violet → pink → orange ── */
-      [data-testid="stButton"] > button[kind="primary"] {{
-        background: {c["btn_primary"]};
-        background-size: {c["btn_primary_size"]};
-        background-position: {c["btn_primary_pos"]};
-        box-shadow: {c["btn_primary_glow"]};
-      }}
-      [data-testid="stButton"] > button[kind="primary"],
-      [data-testid="stButton"] > button[kind="primary"] * {{
-        color:{c["btn_primary_text"]} !important; fill:{c["btn_primary_text"]} !important;
-      }}
-      [data-testid="stButton"] > button[kind="primary"]:hover {{
-        background-position: {c["btn_primary_pos_h"]};
-        transform: translateY(-3px) scale(1.015);
-        box-shadow: {c["btn_primary_glow_h"]};
-        filter: brightness(1.08);
-      }}
-      [data-testid="stButton"] > button[kind="primary"]:focus-visible {{
-        animation: btn-pulse-primary 1.6s ease-in-out infinite;
-      }}
-
-      /* ── Secondary — amber/rose → orange/red ── */
-      [data-testid="stButton"] > button[kind="secondary"] {{
-        background: {c["btn_secondary"]};
-        background-size: {c["btn_secondary_size"]};
-        background-position: {c["btn_secondary_pos"]};
-        box-shadow: {c["btn_secondary_glow"]};
-      }}
-      [data-testid="stButton"] > button[kind="secondary"],
-      [data-testid="stButton"] > button[kind="secondary"] * {{
-        color:{c["btn_secondary_text"]} !important; fill:{c["btn_secondary_text"]} !important;
-      }}
-      [data-testid="stButton"] > button[kind="secondary"]:hover {{
-        background-position: {c["btn_secondary_pos_h"]};
-        transform: translateY(-3px) scale(1.015);
-        box-shadow: {c["btn_secondary_glow_h"]};
-        filter: brightness(1.08);
-      }}
-      [data-testid="stButton"] > button[kind="secondary"]:focus-visible {{
-        animation: btn-pulse-secondary 1.6s ease-in-out infinite;
-      }}
-
-      /* ── Tertiary — glass cyan outline ── */
-      [data-testid="stButton"] > button[kind="tertiary"] {{
-        background: {c["btn_tertiary_bg"]};
-        border: 1.5px solid {c["btn_tertiary_border"]} !important;
-        box-shadow: none;
-        backdrop-filter: blur(6px);
-      }}
-      [data-testid="stButton"] > button[kind="tertiary"],
-      [data-testid="stButton"] > button[kind="tertiary"] * {{
-        color:{c["btn_tertiary_text"]} !important; fill:{c["btn_tertiary_text"]} !important;
-      }}
-      [data-testid="stButton"] > button[kind="tertiary"]:hover {{
-        background: {c["btn_tertiary_bg_h"]};
-        transform: translateY(-3px) scale(1.015);
-        box-shadow: {c["btn_tertiary_glow_h"]};
-        border-color: {c["btn_tertiary_border"]} !important;
-      }}
-
-      /* Disabled state — dim everything */
-      [data-testid="stButton"] > button:disabled,
-      [data-testid="stButton"] > button[disabled] {{
-        opacity: .38 !important;
-        cursor: not-allowed !important;
-        transform: none !important;
-        filter: none !important;
-        box-shadow: none !important;
-        animation: none !important;
-      }}
-
-      /* ── Sidebar panel styles ── */
-      [data-testid="stTextInput"] input, [data-testid="stTextArea"] textarea, [data-baseweb="select"] > div {{ background:{c["field"]} !important; color:{c["text"]} !important; border:1px solid {c["line"]} !important; border-radius:.75rem !important; min-height:2.8rem; box-shadow:none !important; }}
-      [data-testid="stTextInput"] input:focus, [data-testid="stTextArea"] textarea:focus, [data-baseweb="select"]:focus-within > div {{ border-color:{c["primary"]} !important; box-shadow:0 0 0 3px {c["primary"]}25 !important; }}
-      [data-testid="stTextInput"] label, [data-testid="stTextArea"] label, [data-testid="stSelectbox"] label {{ color:{c["text"]} !important; font-weight:700; font-size:.9rem; }}
-      [data-testid="stTextInput"] input::placeholder, [data-testid="stTextArea"] textarea::placeholder {{ color:{c["muted"]} !important; opacity:.75; }}
-
-      /* Selectbox dropdown arrow - with theme-aware filter */
-      [data-testid="stSelectbox"] svg[viewBox] {{
-        filter: {c["select_icon_filter"]} !important;
-        opacity:1 !important;
-      }}
-      [data-testid="stSelectbox"] svg[viewBox] path,
-      [data-testid="stSelectbox"] svg[viewBox] polygon,
-      [data-testid="stSelectbox"] svg[viewBox] polyline {{
-        opacity:1 !important;
-      }}
-      [data-baseweb="select"] svg[viewBox] {{
-        filter: {c["select_icon_filter"]} !important;
-        opacity:1 !important;
-      }}
-      [data-baseweb="select"] svg[viewBox] path,
-      [data-baseweb="select"] svg[viewBox] polygon,
-      [data-baseweb="select"] svg[viewBox] polyline {{
-        opacity:1 !important;
-      }}
-
-      /* Dropdown text and options color */
-      [data-baseweb="select"] span {{
-        color:{c["text"]} !important;
-      }}
-
-      ul[role="listbox"] {{ background:{c["dialog"]} !important; border:1px solid {c["line"]} !important; }}
-      /* Streamlit's dialog panel has nested wrappers; style the panel and its surface together. */
-      [data-testid="stDialog"] [role="dialog"], [data-testid="stDialog"] [role="dialog"] > div, [data-testid="stDialog"] section {{ background:linear-gradient(145deg, {c["dialog"]}, {c["surface"]}) !important; }}
-      [data-testid="stDialog"] [role="dialog"] {{ border:1px solid {c["line"]} !important; border-radius:1.35rem !important; box-shadow:0 28px 90px {c["shadow"]}, 0 0 0 1px {c["accent"]}18 !important; overflow:hidden; }}
-      [data-testid="stDialog"] section {{ padding:1.1rem !important; }}
-      [data-testid="stDialog"] h1 {{ font-size:1.35rem !important; color:{c["text"]} !important; }}
-      [data-testid="stDialog"] button[aria-label*="close" i], [data-testid="stDialog"] button[aria-label*="close" i] * {{ color:{c["text"]} !important; fill:{c["text"]} !important; opacity:1 !important; }}
-      [data-testid="stDialog"] button[aria-label*="close" i] {{ border-radius:50% !important; width:2.2rem !important; min-width:2.2rem !important; height:2.2rem !important; background:{c["surface"]} !important; border:1px solid {c["line"]} !important; box-shadow:none !important; }}
-      /* Streamlit's password toggle is not a regular stButton, so style it separately. */
-      [data-testid="stTextInput"] button {{ background:{c["field"]} !important; color:{c["text"]} !important; border-color:{c["line"]} !important; box-shadow:none !important; }}
-      [data-testid="stTextInput"] button svg, [data-testid="stTextInput"] button * {{ color:{c["text"]} !important; fill:currentColor !important; opacity:1 !important; }}
-      [data-testid="stTextInputRootElement"] {{ background:{c["field"]} !important; border-radius:.75rem !important; }}
-      [data-testid="stDialog"] [data-testid="stCodeBlock"], [data-testid="stDialog"] pre {{ background:{c["field"]} !important; border:1px solid {c["line"]} !important; border-radius:.85rem !important; color:{c["text"]} !important; }}
-      [data-testid="stDialog"] code, [data-testid="stDialog"] pre * {{ color:{c["text"]} !important; }}
-      [data-testid="stDialog"] [data-testid="stHorizontalBlock"] {{ gap:.85rem; }}
-      .dialog-banner {{ position:relative; overflow:hidden; box-shadow:inset 0 1px 0 rgba(255,255,255,.18); }}
-      .dialog-banner::after {{ content:''; position:absolute; width:150px; height:150px; right:-45px; top:-72px; border-radius:50%; background:rgba(255,255,255,.12); }}
-      .dialog-banner h2, .dialog-banner p {{ position:relative; z-index:1; }}
-      [data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] * {{ color:{c["muted"]} !important; opacity:1 !important; font-weight:600 !important; }}
-      [data-testid="stDialog"] [data-testid="stAlert"] *, [data-testid="stDialog"] [data-testid="stAlert"] {{ color:{c["text"]} !important; opacity:1 !important; }}
-      [data-testid="stFileUploader"], [data-testid="stCameraInput"], [data-testid="stAudioInput"] {{ background:{c["surface"]} !important; border:1px dashed {c["line"]} !important; border-radius:1rem !important; padding:.7rem !important; }}
-
-      /* File uploader text visibility */
-      [data-testid="stFileUploader"] label, [data-testid="stFileUploader"] p, [data-testid="stFileUploader"] span, [data-testid="stFileUploader"] small {{
-        color:{c["text"]} !important; opacity:1 !important;
-      }}
-      [data-testid="stFileUploader"] button {{
-        background:{c["surface"]} !important; color:{c["text"]} !important;
-        border:1px solid {c["line"]} !important; box-shadow:none !important;
-      }}
-      [data-testid="stFileUploader"] button svg, [data-testid="stFileUploader"] button * {{
-        color:{c["text"]} !important; fill:currentColor !important; opacity:1 !important;
-      }}
-
-      /* Camera input styling with animated border and enhanced visibility */
-      [data-testid="stCameraInput"] {{ position:relative; }}
-      [data-testid="stCameraInput"] label, [data-testid="stCameraInput"] p, [data-testid="stCameraInput"] span {{
-        color:{c["text"]} !important; opacity:1 !important; font-weight:600 !important;
-      }}
-
-      /* Camera image container with animated border */
-      [data-testid="stCameraInput"] img {{
-        border-radius:.8rem;
-        position:relative;
-        animation: border-pulse 3s ease-in-out infinite;
-      }}
-      @keyframes border-pulse {{
-        0%, 100% {{ box-shadow: 0 0 0 2px {c["btn_primary"]}, 0 0 15px 2px rgba(251,191,36,.4); }}
-        50% {{ box-shadow: 0 0 0 3px {c["btn_primary"]}, 0 0 25px 4px rgba(251,191,36,.6); }}
-      }}
-
-      /* Camera capture/clear actions */
-      [data-testid="stCameraInput"] button {{
-        background: {c["btn_secondary"]} !important;
-        background-size: {c["btn_secondary_size"]} !important;
-        background-position: {c["btn_secondary_pos"]} !important;
-        color:#ffffff !important;
-        border:none !important;
-        box-shadow: {c["btn_secondary_glow"]} !important;
-        border-radius:.7rem !important;
-        padding:.65rem 1.2rem !important;
-        font-weight:700 !important;
-        font-size:.92rem !important;
-        transition: all .25s ease !important;
-        cursor:pointer !important;
-      }}
-      [data-testid="stCameraInput"] button:hover {{
-        background-position: {c["btn_secondary_pos_h"]} !important;
-        box-shadow: {c["btn_secondary_glow_h"]} !important;
-        transform: translateY(-2px) scale(1.02) !important;
-        filter: brightness(1.08) !important;
-      }}
-      [data-testid="stCameraInput"] button:active {{
-        transform: translateY(0) scale(.98) !important;
-      }}
-      [data-testid="stCameraInput"] button svg, [data-testid="stCameraInput"] button * {{
-        color:#ffffff !important; fill:#ffffff !important; opacity:1 !important;
-      }}
-
-      /* Image delete/close button visibility */
-      [data-testid="stImage"] button[aria-label*="remove" i],
-      [data-testid="stImage"] button[aria-label*="delete" i],
-      [data-testid="stImage"] button[aria-label*="close" i] {{
-        background:rgba(239,68,68,.95) !important;
-        color:#ffffff !important;
-        border-radius:50% !important;
-        width:2rem !important; height:2rem !important;
-        border:2px solid #ffffff !important;
-        box-shadow:0 2px 12px rgba(0,0,0,.4) !important;
-        opacity:1 !important;
-        transition: all .2s ease !important;
-      }}
-      [data-testid="stImage"] button[aria-label*="remove" i]:hover,
-      [data-testid="stImage"] button[aria-label*="delete" i]:hover,
-      [data-testid="stImage"] button[aria-label*="close" i]:hover {{
-        transform:scale(1.15) !important;
-        background:rgba(220,38,38,1) !important;
-        box-shadow:0 4px 20px rgba(239,68,68,.6) !important;
-      }}
-      [data-testid="stImage"] button svg {{
-        color:#ffffff !important; fill:#ffffff !important; opacity:1 !important;
-      }}
-
-      /* Markdown expander arrows visibility */
-      [data-testid="stMarkdownContainer"] details summary {{
-        color:{c["text"]} !important;
-        font-weight:600 !important;
-      }}
-      [data-testid="stMarkdownContainer"] details summary svg,
-      [data-testid="stMarkdownContainer"] details summary::marker,
-      [data-testid="stMarkdownContainer"] details summary::-webkit-details-marker {{
-        color:{c["text"]} !important;
-        opacity:1 !important;
-      }}
-      [data-testid="stMarkdownContainer"] details[open] summary {{
-        border-bottom:1px solid {c["line"]} !important;
-        padding-bottom:.5rem !important;
-        margin-bottom:.5rem !important;
-      }}
-      [data-testid="stDataFrame"] {{ border:1px solid {c["line"]}; border-radius:.9rem; overflow:hidden; }}
-      [data-testid="stAlert"] {{ border-radius:.8rem; border:1px solid {c["line"]}; }}
-      [data-testid="stToast"] {{ background:{c["dialog"]} !important; color:{c["text"]} !important; border:1px solid {c["line"]}; border-radius:.8rem; }}
-      [data-testid="stImage"] img {{ border-radius:.8rem; }}
-      [data-testid="stVerticalBlockBorderWrapper"] {{ background:{c["surface"]}; border:1px solid {c["line"]} !important; border-radius:1rem !important; box-shadow:0 10px 28px {c["shadow"]}; }}
-      [data-testid="stSidebar"] {{ background:linear-gradient(180deg, {c["surface"]}, {c["dialog"]}) !important; border-right:1px solid {c["line"]} !important; }}
-      [data-testid="stSidebar"] [data-testid="stButton"] > button {{ margin-bottom:.35rem; text-align:left; }}
-
-      /* Sidebar text — larger, bolder, theme-aware */
-      [data-testid="stSidebar"] *:not(button):not(svg) {{
-        color: {c["text"]} !important;
-      }}
-      [data-testid="stSidebar"] [data-testid="stMarkdown"] {{
-        font-size: 1.05rem !important;
-        font-weight: 700 !important;
-        line-height: 1.4 !important;
-      }}
-      [data-testid="stSidebar"] [data-testid="stMarkdown"] div {{
-        font-weight: 700 !important;
-      }}
-      [data-testid="stSidebar"] [data-testid="stCaptionContainer"] {{
-        font-size: 0.85rem !important;
-        font-weight: 700 !important;
-        letter-spacing: 0.05em !important;
-        opacity: 0.85 !important;
-      }}
-
-      /* ══════════════════════════════════════════════════════
-         MOBILE RESPONSIVE — ≤ 768 px
-      ══════════════════════════════════════════════════════ */
-      @media (max-width: 768px) {{
-        .block-container {{ padding:.9rem .7rem 2rem !important; }}
-        h1 {{ font-size:1.75rem !important; }}
-        h2 {{ font-size:1.3rem !important; }}
-        h3 {{ font-size:1.05rem !important; }}
-        [data-testid="stHorizontalBlock"] {{ flex-wrap:wrap !important; gap:.6rem !important; }}
-        [data-testid="column"], [data-testid="stColumn"] {{ flex:1 1 100% !important; width:100% !important; min-width:100% !important; }}
-
-        /* Sidebar slides in as overlay */
-        [data-testid="stSidebar"] {{ min-width:min(88vw,18rem) !important; max-width:min(88vw,18rem) !important; z-index:9999 !important; }}
-        [data-testid="stSidebar"] .block-container {{ padding:1rem .85rem 2rem !important; }}
-        [data-testid="stSidebar"] [data-testid="stButton"] > button {{ margin-bottom:.5rem; font-size:.95rem; min-height:3rem; }}
-
-        /* Sidebar toggle — large floating tap target */
-        [data-testid="stSidebarCollapsedControl"] {{
-          top:.65rem !important; left:.65rem !important;
-          position:fixed !important; z-index:10000 !important;
-          background:{c["surface"]} !important;
-          border:2px solid {c["accent"]} !important;
-          border-radius:.65rem !important;
-          box-shadow:0 4px 16px rgba(0,0,0,.30) !important;
-          visibility:visible !important; display:flex !important;
-          align-items:center !important; justify-content:center !important;
-          width:2.6rem !important; height:2.6rem !important;
-          padding:.25rem !important;
-        }}
-        [data-testid="stSidebarCollapsedControl"] button,
-        [data-testid="stSidebarCollapsedControl"] button:hover {{
-          background:transparent !important; box-shadow:none !important;
-          border:none !important; width:100% !important; height:100% !important; padding:0 !important;
-        }}
-        [data-testid="stSidebarCollapsedControl"] button svg {{
-          color:{c["accent"]} !important; fill:{c["accent"]} !important;
-          width:1.4rem !important; height:1.4rem !important;
-        }}
-
-        /* Dialogs full-width */
-        [data-testid="stDialog"] [role="dialog"] {{ max-width:calc(100vw - .8rem) !important; border-radius:1rem !important; margin:.4rem !important; }}
-        [data-testid="stDialog"] section {{ padding:.7rem !important; }}
-
-        /* Inputs / camera */
-        [data-testid="stCameraInput"], [data-testid="stAudioInput"], [data-testid="stFileUploader"] {{ padding:.4rem !important; }}
-
-        /* Buttons — bigger tap targets */
-        [data-testid="stButton"] > button {{ min-height:3rem !important; font-size:.95rem !important; border-radius:.75rem !important; }}
-
-        /* Tables scroll */
-        [data-testid="stDataFrame"] {{ overflow-x:auto !important; }}
-      }}
-
-      /* Very small phones */
-      @media (max-width: 420px) {{
-        h1 {{ font-size:1.45rem !important; }}
-        h2 {{ font-size:1.15rem !important; }}
-        .block-container {{ padding:.7rem .5rem 2rem !important; }}
-      }}
-    </style>
-    """)
+    st.html(f"<style>{css_variables(is_dark_theme())}{css}</style>")

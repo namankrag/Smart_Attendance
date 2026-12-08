@@ -1,70 +1,54 @@
-"""Shared dialog banner (Phase 1 hygiene).
+"""Shared dialog header.
 
-Phase 1: ``title`` and ``subtitle`` are HTML-escaped HERE, at the
-single choke point — callers pass raw strings and must NOT pre-escape
-(escaping twice would render ``&amp;lt;`` literally). This closes the
-gap where user-controlled subject/student names flowed into the banner
-markup unescaped (Phase 0 audit 40). Colours come from a fixed preset
-table, never from user input.
+``title`` and ``subtitle`` are HTML-escaped HERE, at the single choke
+point — callers pass raw strings and must NOT pre-escape (escaping twice
+would render ``&amp;lt;`` literally). This closes the gap where
+user-controlled subject/student names flowed into the markup unescaped
+(Phase 0 audit 40). The tone comes from a fixed table, never from user
+input.
 """
 
 import html
 
 import streamlit as st
 
-# Gradient presets  (start_color, end_color, icon)
+# Old preset names map onto the palette's tones (a CSS variable each).
 THEMES = {
-    "purple": ("#4f46e5", "#6366f1", ""),
-    "pink": ("#db2777", "#f43f5e", ""),
-    "teal": ("#0f766e", "#14b8a6", ""),
-    "orange": ("#c2410c", "#f59e0b", ""),
-    "blue": ("#0369a1", "#0ea5e9", ""),
+    "purple": "var(--sa-accent)",
+    "teal": "var(--sa-ok)",
+    "pink": "var(--sa-bad)",
+    "orange": "var(--sa-warn)",
+    "blue": "var(--sa-info)",
 }
 
 
-def dialog_banner(title: str, subtitle: str = "", theme: str = "purple"):
-    """Render the gradient dialog banner with escaped text.
+def stats_strip(items) -> None:
+    """Row of figures; ``items`` is ``(value, label, tone)`` with tone ``ok``/``bad``/``""``."""
+    st.html(
+        '<div class="sa-stats" style="margin-top:0;">'
+        + "".join(
+            f'<div class="sa-stat{" sa-stat--" + tone if tone else ""}">'
+            f'<div class="sa-stat__value">{html.escape(str(value))}</div>'
+            f'<div class="sa-stat__label">{html.escape(str(label))}</div></div>'
+            for value, label, tone in items
+        )
+        + "</div>"
+    )
 
-    ``title`` / ``subtitle`` are escaped with ``html.escape`` here so
-    no caller can inject markup via a subject or student name.
-    """
+
+def note(body_html: str, tone: str = "") -> None:
+    """Toned note box. ``body_html`` is trusted markup: escape user text first."""
+    cls = f"sa-note sa-note--{tone}" if tone else "sa-note"
+    st.html(f'<div class="{cls}">{body_html}</div>')
+
+
+def dialog_banner(title: str, subtitle: str = "", theme: str = "purple"):
+    """Render the dialog header (a toned top rule, title, subtitle)."""
     title = html.escape(str(title))
     subtitle = html.escape(str(subtitle)) if subtitle else ""
-    c1, c2 = THEMES.get(theme, THEMES["purple"])[:2]
-    icon = THEMES.get(theme, THEMES["purple"])[2]
-    subtitle_color = {
-        "purple": "#eef2ff",
-        "pink": "#fff1f2",
-        "teal": "#ecfeff",
-        "orange": "#fff7ed",
-        "blue": "#eff6ff",
-    }.get(theme, "#ffffff")
-    sub_html = (
-        f'<p style="margin:7px 0 0; font-size:.95rem; opacity:1; color:{subtitle_color}; '
-        f'-webkit-text-fill-color:{subtitle_color}; font-family:DM Sans,sans-serif; font-weight:700'
-            f';">{subtitle}</p>'
-        if subtitle
-        else ""
-    )
+    tone = THEMES.get(theme, THEMES["purple"])
+    sub_html = f"<p>{subtitle}</p>" if subtitle else ""
     st.markdown(
-        f"""
-        <div class="dialog-banner" style="
-            background: linear-gradient(135deg, {c1} 0%, {c2} 100%);
-            margin: -1rem -1rem 1.35rem -1rem;
-            padding: 1.35rem 1.5rem 1.2rem;
-            border-radius: 1.1rem 1.1rem 0 0;
-        ">
-            <h2 style="
-                margin: 0;
-                color: white;
-                font-family: 'Manrope', sans-serif;
-                font-size: 1.35rem;
-                letter-spacing: -.03em;
-                -webkit-text-fill-color: white;
-                line-height: 1.2;
-            ">{icon} {title}</h2>
-            {sub_html}
-        </div>
-    """,
+        f'<div class="sa-dialog-head" style="--sa-tone:{tone};"><h2>{title}</h2>{sub_html}</div>',
         unsafe_allow_html=True,
     )

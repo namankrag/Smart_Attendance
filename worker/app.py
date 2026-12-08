@@ -23,8 +23,8 @@ environment for gallery loading and a small set of protected REST
 operations — never in the UI.
 """
 
-from __future__ import annotations
-
+# No `from __future__ import annotations`: FastAPI must resolve the
+# locally imported `Request` in create_app's route signatures.
 import base64
 import binascii
 import io

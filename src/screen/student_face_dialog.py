@@ -47,7 +47,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Add-face-scan dialog — fresh PIN re-authentication required
 # ---------------------------------------------------------------------------
-@st.dialog("📸 Update Face Profile", width="medium")
+@st.dialog("Update face profile", width="medium")
 def add_face_scan_dialog(student_id: Any):
     st.markdown("### Update Your Face Profile")
     st.caption(
@@ -122,11 +122,13 @@ def add_face_scan_dialog(student_id: Any):
                 encodings = get_face_embeddings(img, num_jitters=3, is_single_face=True)
                 if not encodings:
                     st.error(
-                        "❌ No face detected. Ensure good lighting "
+                        "No face detected. Face the camera in good light "
                         "and look directly into the camera."
                     )
                 elif len(encodings) > 1:
-                    st.warning("⚠️ Multiple faces detected! Ensure only you are in the frame.")
+                    st.warning(
+                        "More than one face is in the frame. Make sure only you are visible."
+                    )
                 else:
                     new_emb = encodings[0].tolist()
                     try:
@@ -139,7 +141,7 @@ def add_face_scan_dialog(student_id: Any):
                     if res:
                         train_classifier()
                         st.session_state.pop(FACE_UPDATE_REAUTH_KEY, None)
-                        st.toast("✅ Biometric profile updated successfully!")
+                        st.toast("Face profile updated.")
                         st.rerun()
                     else:
                         st.error("Failed to update biometric profile.")

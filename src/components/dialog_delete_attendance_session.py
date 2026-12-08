@@ -30,7 +30,7 @@ def confirm_delete_attendance_session(session_id, subject_name, time_label, teac
             st.rerun()
     with delete_col:
         if st.button(
-            "🗑️ Delete Session",
+            "Delete Session",
             type="secondary",
             width="stretch",
             key="attendance_session_delete_confirm",
@@ -43,5 +43,5 @@ def confirm_delete_attendance_session(session_id, subject_name, time_label, teac
                 return
 
             st.session_state["smartclass_records_page"] = 0
-            st.toast("Attendance session and all student records deleted.", icon="🗑️")
+            st.toast("Attendance session and all student records deleted.")
             st.rerun()

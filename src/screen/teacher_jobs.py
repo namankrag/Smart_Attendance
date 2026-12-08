@@ -149,7 +149,7 @@ def render_completed_worker_job(selected_sub_id: str, selected_label: str) -> bo
         st.error("Could not load enrolled students. Please try again.")
         return True
     if not enrolled_stud:
-        st.warning("⚠️ No students enrolled in this course!")
+        st.warning("No students are enrolled in this subject yet.")
         return True
     detected_sources = {sid: ["ML worker"] for sid in detected}
     present_attendance_result(enrolled_stud, detected_sources,

@@ -603,6 +603,7 @@ def test_header_footer_render_without_images(monkeypatch, tmp_path):
             return False
 
     monkeypatch.setattr(st, "columns", lambda *a, **k: [_CM(), _CM()])
+    monkeypatch.setattr(st, "container", lambda *a, **k: _CM())
     monkeypatch.setattr(header_mod, "BASE_DIR", tmp_path)  # no img/ here
     monkeypatch.setattr(footer_mod, "BASE_DIR", tmp_path)
     header_mod.header_home()  # must not raise FileNotFoundError

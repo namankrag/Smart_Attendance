@@ -16,8 +16,7 @@ import streamlit as st
 from src.database.rest_db import (
     join_subject_by_code,
 )
-from src.components.dialog_utils import dialog_banner
-from src.ui.base_layout import is_dark_theme
+from src.components.dialog_utils import dialog_banner, note
 from src.ui.join_codes import validate_join_code as _validate_join_code_v2
 
 def validate_join_code(raw: str) -> str | None:
@@ -38,74 +37,44 @@ def auto_enroll(join_code: str):
     except Exception:
         pass
     clean_code = validate_join_code(join_code or "")
-    dark = is_dark_theme()
-
     if not clean_code:
-        dialog_banner("Not Found", subtitle="This join code does not exist", theme="pink")
-        st.error("❌ Join code not found!")
+        dialog_banner(
+            "Code not found", subtitle="This join code does not match any subject.", theme="pink"
+        )
+        st.error("Check the code with your teacher and try again.")
         if st.button("Close", key="btn_close_not_found"):
             st.query_params.clear()
             st.rerun()
         return
 
-    dialog_banner("Quick Enrollment", subtitle="You received a class invitation", theme="purple")
+    dialog_banner("Join subject", subtitle="You opened a class invitation link.", theme="purple")
 
-    card_bg = (
-        "linear-gradient(135deg, #312e81, #1e1b4b)"
-        if dark
-        else "linear-gradient(135deg, #ede9fe, #e0e7ff)"
-    )
-    sub_title_col = "#a5b4fc" if dark else "#5144d3"
-    sub_text_col = "#cbd5e1" if dark else "#64748b"
-
-    st.markdown(
-        f"""
-        <div style="
-            background: {card_bg};
-            border-radius: 16px;
-            padding: 20px;
-            text-align: center;
-            margin: 10px 0 20px;
-        ">
-            <div style="font-size: 2.5rem;">🎓</div>
-            <p style="
-                font-family: Outfit, sans-serif;
-                font-size: 1.1rem;
-                font-weight: 700;
-                color: {sub_title_col};
-                margin: 8px 0 4px;
-            ">Join the class shared by your teacher</p>
-            <p style="
-                font-family: Outfit, sans-serif;
-                font-size: 0.88rem;
-                color: {sub_text_col};
-                margin: 0;
-            ">Would you like to join this class?</p>
-        </div>
-    """,
-        unsafe_allow_html=True,
+    note(
+        '<p class="sa-note__title">Your teacher invited you to a subject</p>'
+        "<p>Join it to be marked in its classes from today.</p>",
+        "info",
     )
 
     col1, col2 = st.columns(2)
     with col1:
-        if st.button("✕  No Thanks", width="stretch", key="btn_auto_enroll_cancel"):
+        if st.button("Not now", width="stretch", key="btn_auto_enroll_cancel"):
             st.query_params.clear()
             st.rerun()
     with col2:
         if st.button(
-            "🚀  Yes, Enroll!", type="primary", width="stretch", key="btn_auto_enroll_confirm"
+            "Join subject", type="primary", width="stretch", key="btn_auto_enroll_confirm"
         ):
             try:
                 subject = join_subject_by_code(clean_code)
             except Exception as exc:
                 if "join code not found" in str(exc).lower():
-                    st.error("❌ Join code not found. Ask your teacher for a fresh code.")
+                    st.error("Join code not found. Ask your teacher for a fresh code.")
                     return
                 st.error("Could not enroll you. Please try again.")
                 return
             if not subject:
-                st.error("❌ Join code not found. Ask your teacher for a fresh code.")
+                st.error("Join code not found. Ask your teacher for a fresh code.")
                 return
-            st.success(f"🎉 Joined {subject.get('name', 'the class')} successfully!")
+            st.success(f"Joined {subject.get('name', 'the class')} successfully!")
             st.query_params.clear()
             st.rerun()

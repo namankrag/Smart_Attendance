@@ -9,6 +9,7 @@ import asyncio
 import base64
 import io
 import json
+import os
 import sys
 import types
 import wave
@@ -308,6 +309,22 @@ def test_app_registers_routes_and_healthz_readyz():
     assert getattr(excinfo.value, "status_code", None) == 503
 
 
+def test_app_openapi_builds_with_real_fastapi():
+    # Subprocess: other tests may have stubbed `fastapi` in sys.modules.
+    pytest.importorskip("fastapi")
+    import subprocess
+    code = (
+        "from worker.app import create_app\n"
+        "from worker.config import WorkerConfig\n"
+        "from worker.stores import MemoryJobStore\n"
+        "app = create_app(config=WorkerConfig(model_dir='/x'), store=MemoryJobStore())\n"
+        "params = app.openapi()['paths']['/jobs']['post'].get('parameters', [])\n"
+        "assert not any(p['name'] == 'request' for p in params), params\n"
+    )
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    subprocess.run([sys.executable, "-c", code], cwd=root, check=True)
+
+
 def test_app_submit_and_poll_job_end_to_end():
     _install_fastapi_stub()
     import importlib
@@ -517,3 +534,23 @@ def test_app_rejects_bad_job_type_and_missing_job():
     with pytest.raises(Exception) as excinfo:
         _route(app, "GET", "/jobs/{job_id}")("nope", fastapi.Request())
     assert getattr(excinfo.value, "status_code", None) == 404
+
+
+def test_rest_api_token_cache_hits_then_expires():
+    # Subprocess: other tests stub `fastapi`, which rest_api cannot import.
+    pytest.importorskip("fastapi")
+    import subprocess
+    code = "\n".join([
+        "from worker import rest_api as r",
+        "now = [1000.0]",
+        "r.time.monotonic = lambda: now[0]",
+        "r._remember_user_id('jwt-a', 'user-1')",
+        "assert r._cached_user_id('jwt-a') == 'user-1'",
+        "assert r._cached_user_id('jwt-b') is None",
+        "now[0] += r._TOKEN_CACHE_SECONDS + 1",
+        "assert r._cached_user_id('jwt-a') is None",
+    ])
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    subprocess.run([sys.executable, "-c", code], cwd=root, check=True)
+
+
