@@ -75,7 +75,7 @@ def _save_attendance(logs, *, teacher_id, subject_id, method, session_id=None):
     return session_id
 
 
-def _clear_result_state(results_session_key=None):
+def _clear_result_state(results_session_key=None, *, clear_photos=True):
     """Clear staged attendance results (namespaced key + legacy keys)."""
     if results_session_key:
         st.session_state.pop(results_session_key, None)
@@ -83,7 +83,8 @@ def _clear_result_state(results_session_key=None):
         # next opening clears stale state again (see dialog_voice_attend).
         st.session_state.pop(f"{results_session_key}_open", None)
     st.session_state.pop("voice_attendance_results", None)
-    st.session_state.attendance_images = []
+    if clear_photos:
+        st.session_state.attendance_images = []
 
 
 def show_attendance(
@@ -155,7 +156,8 @@ def show_attendance(
     col1, col2 = st.columns(2)
     with col1:
         if st.button("Discard & Close", width="stretch"):
-            _clear_result_state(results_session_key)
+            # Keep the photos: only "Clear photos" (or a save) removes them.
+            _clear_result_state(results_session_key, clear_photos=False)
             st.rerun()
     with col2:
         if st.button(

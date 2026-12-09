@@ -24,13 +24,61 @@ def is_dark_theme() -> bool:
     return _is_dark_theme()
 
 
-# Buttons whose Streamlit key marks a destructive action get the danger look.
-_DANGER = (
-    '[class*="st-key-delete"]:not([class*="cancel"]) button, '
-    '[class*="delete_confirm"] button, '
-    '[class*="st-key-privacy_delete"] button, [class*="st-key-unenroll_confirm"] button, '
-    '[class*="st-key-btn_clear_photos"] button, [class*="st-key-dlg_clear_all"] button'
+# Button colour by meaning, matched on the Streamlit key class (st-key-<key>).
+# Each tone: (key selectors, resting declarations, hover declarations).
+_TONES = (
+    # The final "yes, remove it" in a confirmation dialog: solid red.
+    (
+        ('[class*="delete_confirm"]', '[class*="st-key-unenroll_confirm"]'),
+        "background:var(--sa-bad); border:1px solid var(--sa-bad); color:var(--sa-bad-ink)",
+        "background:var(--sa-bad); border-color:var(--sa-bad); filter:brightness(1.08)",
+    ),
+    # Opening a delete, clearing, marking absent: red outline.
+    (
+        (
+            '[class*="st-key-delete"]:not([class*="cancel"]):not([class*="confirm"])',
+            '[class*="st-key-unenroll_"]:not([class*="cancel"]):not([class*="confirm"])',
+            '[class*="st-key-privacy_delete"]',
+            '[class*="st-key-btn_clear_photos"]',
+            '[class*="st-key-dlg_clear_all"]',
+            '[class*="st-key-abs_"]',
+            '[class*="st-key-mark_absent_"]',
+            '[class*="st-key-absent_history_"]',
+        ),
+        "background:var(--sa-surface); border:1px solid var(--sa-bad); color:var(--sa-bad)",
+        "background:var(--sa-bad-soft); border-color:var(--sa-bad)",
+    ),
+    # Presence: green outline.
+    (
+        (
+            '[class*="st-key-pres_"]',
+            '[class*="st-key-mark_present_"]',
+            '[class*="st-key-attended_history_"]',
+        ),
+        "background:var(--sa-surface); border:1px solid var(--sa-ok); color:var(--sa-ok)",
+        "background:var(--sa-ok-soft); border-color:var(--sa-ok)",
+    ),
 )
+_SCOPE = ':is(.stApp, [data-testid="stDialog"])'
+
+
+def _tone_css() -> str:
+    """Tone rules. They match the generic button[kind] rules' specificity and
+    come after them, so a tone always wins over the neutral look."""
+
+    def important(decls: str) -> str:
+        return "; ".join(f"{d.strip()} !important" for d in decls.split(";") if d.strip())
+
+    rules = []
+    for selectors, rest, hover in _TONES:
+        rules.append(", ".join(f"{_SCOPE} {s} button" for s in selectors) + f" {{ {important(rest)}; }}")
+        rules.append(", ".join(f"{_SCOPE} {s} button *" for s in selectors) + " { color:inherit !important; }")
+        rules.append(
+            ", ".join(f"{_SCOPE} {s} button:hover" for s in selectors)
+            + f" {{ {important(hover)}; box-shadow:none !important; }}"
+        )
+    return "\n".join(rules)
+
 
 _CSS = """
 #MainMenu, footer { visibility:hidden !important; }
@@ -38,7 +86,12 @@ _CSS = """
 [data-testid="stHeader"] { background:transparent !important; }
 
 /* ── Ground and type ─────────────────────────────────────────── */
-.stApp{background:var(--sa-bg) !important;color:var(--sa-ink);}
+/* A faint ruled grid, like a register page, fading out below the page head. */
+.stApp{color:var(--sa-ink);background:
+  radial-gradient(120% 70% at 50% 0%, transparent 0%, var(--sa-bg) 75%),
+  linear-gradient(var(--sa-grid) 1px, transparent 1px) 0 0/28px 28px,
+  linear-gradient(90deg, var(--sa-grid) 1px, transparent 1px) 0 0/28px 28px,
+  var(--sa-bg) !important;}
 html, body, .stApp, .stApp input, .stApp textarea, .stApp button {
   font-family:'IBM Plex Sans', system-ui, sans-serif;
 }
@@ -64,7 +117,7 @@ hr, [data-testid="stDivider"] hr { border:0 !important; height:1px; background:v
 [data-testid="stFormSubmitButton"] > button {
   min-height:2.75rem; border-radius:8px; padding:.5rem 1rem;
   font-weight:600; font-size:.94rem; letter-spacing:0; box-shadow:none !important;
-  transition:background-color .15s ease, border-color .15s ease, color .15s ease, transform .08s ease;
+  transition:background-color .15s ease, border-color .15s ease, color .15s ease, transform .12s ease, box-shadow .15s ease;
 }
 [data-testid="stButton"] > button:active, [data-testid="stDownloadButton"] > button:active,
 [data-testid="stFormSubmitButton"] > button:active { transform:translateY(1px); }
@@ -75,22 +128,22 @@ hr, [data-testid="stDivider"] hr { border:0 !important; height:1px; background:v
 .stApp button[kind="primaryFormSubmit"], .stApp button[kind="primaryFormSubmit"] * { color:var(--sa-accent-ink) !important; }
 .stApp button[kind="primary"]:hover, .stApp button[kind="primaryFormSubmit"]:hover {
   background:var(--sa-accent-hover) !important; border-color:var(--sa-accent-hover) !important;
+  transform:translateY(-1px); box-shadow:0 6px 18px -6px var(--sa-accent) !important;
 }
 .stApp button[kind="secondary"], .stApp button[kind="secondaryFormSubmit"],
-[data-testid="stDownloadButton"] > button {
-  background:var(--sa-surface) !important; border:1px solid var(--sa-line-strong) !important;
+[data-testid="stDownloadButton"] > button[kind="secondary"] {
+  background:var(--sa-surface) !important;
+  border:1px solid color-mix(in srgb, var(--sa-accent) 45%, var(--sa-line-strong)) !important;
 }
 .stApp button[kind="secondary"], .stApp button[kind="secondary"] *,
 .stApp button[kind="secondaryFormSubmit"], .stApp button[kind="secondaryFormSubmit"] *,
-[data-testid="stDownloadButton"] > button, [data-testid="stDownloadButton"] > button * { color:var(--sa-ink) !important; }
+[data-testid="stDownloadButton"] > button[kind="secondary"], [data-testid="stDownloadButton"] > button[kind="secondary"] * { color:var(--sa-accent) !important; }
 .stApp button[kind="secondary"]:hover, .stApp button[kind="secondaryFormSubmit"]:hover,
-[data-testid="stDownloadButton"] > button:hover { border-color:var(--sa-ink) !important; background:var(--sa-raised) !important; }
+[data-testid="stDownloadButton"] > button[kind="secondary"]:hover { border-color:var(--sa-accent) !important; background:var(--sa-accent-soft) !important; }
 .stApp button[kind="tertiary"] { background:transparent !important; border:1px solid transparent !important; }
 .stApp button[kind="tertiary"], .stApp button[kind="tertiary"] * { color:var(--sa-accent) !important; }
 .stApp button[kind="tertiary"]:hover { background:var(--sa-accent-soft) !important; }
-__DANGER__ { background:var(--sa-surface) !important; border:1px solid var(--sa-bad) !important; }
-__DANGER_TEXT__ { color:var(--sa-bad) !important; }
-__DANGER_HOVER__ { background:var(--sa-bad-soft) !important; }
+__TONES__
 .stApp button:disabled, .stApp button[disabled] { opacity:.45 !important; cursor:not-allowed !important; transform:none !important; }
 
 /* ── Fields ───────────────────────────────────────────────────── */
@@ -104,6 +157,15 @@ __DANGER_HOVER__ { background:var(--sa-bad-soft) !important; }
 }
 .stApp input, .stApp textarea { color:var(--sa-ink) !important; -webkit-text-fill-color:var(--sa-ink) !important; caret-color:var(--sa-accent); }
 .stApp input::placeholder, .stApp textarea::placeholder { color:var(--sa-muted) !important; -webkit-text-fill-color:var(--sa-muted) !important; opacity:1; }
+/* "Press Enter to apply" hint and the character counter. */
+[data-testid="InputInstructions"], [data-testid="InputInstructions"] * { color:var(--sa-muted) !important; opacity:1 !important; }
+/* Chrome autofill paints its own light fill; an inset shadow is the only way to cover it. */
+.stApp input:-webkit-autofill, .stApp input:-webkit-autofill:hover, .stApp input:-webkit-autofill:focus {
+  -webkit-box-shadow:0 0 0 1000px var(--sa-surface) inset !important; box-shadow:0 0 0 1000px var(--sa-surface) inset !important;
+  -webkit-text-fill-color:var(--sa-ink) !important; caret-color:var(--sa-ink); transition:background-color 9999s ease-out 0s;
+}
+/* The outer field draws the focus ring; the inner input must not draw a second one. */
+[data-testid="stTextInputRootElement"] [data-baseweb="base-input"] { border:0 !important; box-shadow:none !important; }
 [data-testid="stTextInputRootElement"]:focus-within, [data-baseweb="select"]:focus-within > div,
 [data-testid="stTextArea"] textarea:focus {
   border-color:var(--sa-accent) !important; box-shadow:0 0 0 3px var(--sa-accent-soft) !important;
@@ -133,15 +195,18 @@ div:has(> [role="listbox"]) { background:var(--sa-surface) !important; border:1p
 [data-testid="stCheckbox"] label span, [data-testid="stCheckbox"] p { color:var(--sa-ink) !important; }
 
 /* ── Tabs, expanders, containers ──────────────────────────────── */
-[data-baseweb="tab-list"] { gap:.25rem; border-bottom:1px solid var(--sa-line); }
-[data-baseweb="tab"] { background:transparent !important; padding:.6rem .9rem !important; }
-[data-baseweb="tab"] p { color:var(--sa-muted) !important; font-weight:600 !important; font-size:.95rem !important; }
-[data-baseweb="tab"][aria-selected="true"] p { color:var(--sa-ink) !important; }
+/* Match tabs by ARIA role: Streamlit 1.6x+ dropped the data-baseweb="tab" markup. */
+[role="tablist"] { gap:.25rem; border-bottom:1px solid var(--sa-line); }
+[role="tab"] { background:transparent !important; padding:.6rem .9rem !important; }
+[role="tab"] p { color:var(--sa-muted) !important; font-weight:600 !important; font-size:.95rem !important; transition:color .15s ease; }
+[role="tab"]:hover p { color:var(--sa-ink) !important; }
+[role="tab"][aria-selected="true"] p { color:var(--sa-ink) !important; }
 [data-baseweb="tab-highlight"] { background:var(--sa-accent) !important; height:2px !important; }
 [data-baseweb="tab-border"] { display:none; }
 [data-testid="stExpander"] details { background:var(--sa-surface); border:1px solid var(--sa-line) !important; border-radius:10px !important; }
 [data-testid="stExpander"] summary, [data-testid="stExpander"] summary * { color:var(--sa-ink) !important; fill:var(--sa-ink) !important; }
-[data-testid="stExpander"] summary:hover { background:var(--sa-raised); }
+[data-testid="stExpander"] summary { background:transparent !important; }
+[data-testid="stExpander"] summary:hover, [data-testid="stExpander"] summary:focus-visible { background:var(--sa-raised) !important; }
 /* Bordered and keyed st.containers carry the scroll attribute; layout-only keyed ones are excluded. */
 [data-testid="stVerticalBlock"][data-test-scroll-behavior]:not([class*="st-key-sa_narrow"]):not([class*="st-key-sa_topbar"]) {
   background:var(--sa-surface); border-color:var(--sa-line) !important; border-radius:12px !important;
@@ -158,7 +223,17 @@ div:has(> [role="listbox"]) { background:var(--sa-surface) !important; border:1p
   background:var(--sa-surface) !important; border:1px solid var(--sa-line-strong) !important;
   border-radius:8px !important; box-shadow:none !important;
 }
-[data-testid="stFileUploader"] button *, [data-testid="stCameraInput"] button * { color:var(--sa-ink) !important; fill:var(--sa-ink) !important; }
+[data-testid="stFileUploader"] button, [data-testid="stFileUploader"] button *,
+[data-testid="stCameraInput"] button, [data-testid="stCameraInput"] button * { color:var(--sa-ink) !important; fill:var(--sa-ink) !important; }
+/* config.toml pins base="light", so these widgets paint light-grey insides in both themes. */
+[data-testid="stAudioInput"] div, [data-testid="stAudioInput"] span,
+[data-testid="stCameraInput"] div { background-color:transparent !important; }
+[data-testid="stAudioInputWaveformTimeCode"] { color:var(--sa-muted) !important; }
+[data-testid="stFileChip"] { background:var(--sa-raised) !important; border:1px solid var(--sa-line-strong) !important; color:var(--sa-ink) !important; }
+/* Idle-waveform dots ship in near-black, invisible on the dark box. */
+[data-testid="stAudioInput"] div:has(+ [data-testid="stAudioInputWaveSurfer"]) > div {
+    background-image:radial-gradient(color-mix(in srgb, var(--sa-muted) 45%, transparent) 40%, transparent 40%) !important;
+}
 [data-testid="stImage"] img, [data-testid="stCameraInput"] img, [data-testid="stCameraInput"] video { border-radius:8px; }
 
 /* ── Feedback ─────────────────────────────────────────────────── */
@@ -193,10 +268,10 @@ div:has(> [role="listbox"]) { background:var(--sa-surface) !important; border:1p
   clip:rect(0 0 0 0) !important; white-space:nowrap !important; margin:0 !important; padding:0 !important;
 }
 [data-testid="stDialog"] h2 { font-size:1.3rem !important; }
-/* Hiding the title collapses the header, so the dialog banner overlaps the close button: lift it above. */
+/* Hiding the title collapses the header, so the dialog banner overlaps the close button: lift it above.
+   Keep Streamlit's absolute position: position:relative stretched the button across the dialog. */
 [data-testid="stDialog"] button[aria-label*="close" i] {
-  background:transparent !important; border:0 !important; box-shadow:none !important;
-  position:relative; z-index:5;
+  background:transparent !important; border:0 !important; box-shadow:none !important; z-index:5;
 }
 [data-testid="stDialog"] button[aria-label*="close" i] * { color:var(--sa-ink) !important; fill:var(--sa-ink) !important; }
 [data-testid="stDialog"] [data-testid="stCodeBlock"], [data-testid="stDialog"] pre {
@@ -215,16 +290,21 @@ div:has(> [role="listbox"]) { background:var(--sa-surface) !important; border:1p
 /* :hover listed too, or the generic primary hover rule wins and paints green text on green. */
 [data-testid="stSidebar"] button[kind="primary"], [data-testid="stSidebar"] button[kind="primary"]:hover {
   background:var(--sa-accent-soft) !important; border-color:transparent !important;
+  transform:none; box-shadow:none !important; /* the active nav item is a state, not a call to action */
 }
 [data-testid="stSidebar"] button[kind="primary"], [data-testid="stSidebar"] button[kind="primary"] * { color:var(--sa-accent) !important; }
 [data-testid="stSidebar"] button[kind="tertiary"], [data-testid="stSidebar"] button[kind="tertiary"] * { color:var(--sa-ink) !important; }
 [data-testid="stSidebar"] button[kind="tertiary"]:hover { background:var(--sa-raised) !important; }
 [data-testid="stSidebarCollapsedControl"] button, [data-testid="stExpandSidebarButton"],
 [data-testid="stSidebarCollapseButton"] button {
-  background:var(--sa-surface) !important; border:1px solid var(--sa-line-strong) !important; border-radius:8px !important;
+  background:var(--sa-surface) !important; border-radius:8px !important;
+  border:1px solid color-mix(in srgb, var(--sa-accent) 45%, var(--sa-line-strong)) !important;
 }
-[data-testid="stSidebarCollapsedControl"] svg, [data-testid="stExpandSidebarButton"] svg,
-[data-testid="stSidebarCollapseButton"] svg { color:var(--sa-ink) !important; fill:var(--sa-ink) !important; }
+[data-testid="stSidebarCollapsedControl"] button:hover, [data-testid="stExpandSidebarButton"]:hover,
+[data-testid="stSidebarCollapseButton"] button:hover { background:var(--sa-accent-soft) !important; border-color:var(--sa-accent) !important; }
+/* The arrow is a Material-font span, not an svg. No angle brackets in this CSS: the st.html sanitiser drops the whole style block. */
+[data-testid="stSidebarCollapsedControl"] :is(svg, span), [data-testid="stExpandSidebarButton"] :is(svg, span),
+[data-testid="stSidebarCollapseButton"] :is(svg, span) { color:var(--sa-accent) !important; fill:var(--sa-accent) !important; }
 
 /* ── Home portal cards: fill the equal-height card, pin the button to the bottom ── */
 :is(.st-key-sa_portal_student, .st-key-sa_portal_teacher) > [data-testid="stLayoutWrapper"] { flex:1; }
@@ -237,6 +317,13 @@ div:has(> [role="listbox"]) { background:var(--sa-surface) !important; border:1p
 .sa-kicker { font-family:'IBM Plex Mono', monospace; font-size:.74rem; font-weight:600; letter-spacing:.09em;
   text-transform:uppercase; color:var(--sa-muted); margin:0; }
 .sa-kicker--accent { color:var(--sa-accent); }
+/* Chalk dash before page kickers: the one recurring brand mark. */
+.sa-page-head .sa-kicker--accent::before, .sa-hero .sa-kicker::before {
+  content:""; display:inline-block; width:1.4rem; height:2px; margin-right:.55rem;
+  background:var(--sa-accent); vertical-align:middle; border-radius:2px; }
+/* A label for a group of widgets, styled like Streamlit's own widget labels. */
+.sa-label { font-weight:600; font-size:.9rem; color:var(--sa-ink); margin:0 0 .35rem; }
+.sa-label span { font-weight:400; color:var(--sa-muted); }
 .sa-lead { color:var(--sa-muted) !important; font-size:1.02rem; line-height:1.6; margin:.35rem 0 0; max-width:62ch; }
 .sa-badge { display:inline-block; font-family:'IBM Plex Mono', monospace; font-size:.8rem; font-weight:600;
   padding:.15rem .5rem; border-radius:6px; background:var(--sa-raised); color:var(--sa-ink);
@@ -269,7 +356,11 @@ div:has(> [role="listbox"]) { background:var(--sa-surface) !important; border:1p
 
 .sa-card { background:var(--sa-surface); border:1px solid var(--sa-line); border-radius:12px;
   padding:1.15rem 1.25rem; margin:0 0 .75rem; transition:border-color .15s ease; }
+[data-testid="stVerticalBlock"][data-test-scroll-behavior] { transition:border-color .15s ease; }
+[data-testid="stVerticalBlock"][data-test-scroll-behavior]:has(.sa-card--bare):hover { border-color:var(--sa-line-strong) !important; }
 .sa-card:hover { border-color:var(--sa-line-strong); }
+/* Card markup inside a bordered st.container: the container draws the frame. */
+.sa-card--bare, .sa-card--bare:hover { background:transparent; border:0; padding:0; margin:0; }
 .sa-card__head { display:flex; justify-content:space-between; align-items:flex-start; gap:.75rem; flex-wrap:wrap; }
 .sa-card__title { font-family:'Source Serif 4', Georgia, serif; font-size:1.2rem; font-weight:600; color:var(--sa-ink); margin:0 0 .35rem; line-height:1.25; }
 .sa-card__meta { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; color:var(--sa-muted); font-size:.88rem; }
@@ -300,14 +391,61 @@ div:has(> [role="listbox"]) { background:var(--sa-surface) !important; border:1p
 .sa-hero h1 { margin:.6rem 0 0 !important; padding:0 !important; font-size:clamp(2.1rem,4.4vw,3.4rem) !important; line-height:1.06 !important; max-width:16ch; }
 .sa-hero .sa-lead { font-size:1.08rem; margin-top:1rem; }
 .sa-preview { box-shadow:0 18px 48px var(--sa-shadow); margin:.4rem 0 1.2rem; }
+.sa-preview .sa-stat { flex-basis:0; }
 
-.sa-brand { display:flex; align-items:center; gap:.6rem; text-decoration:none; }
-.sa-brand img { height:32px; width:32px; border-radius:8px; object-fit:contain; background:#fff; padding:2px; border:1px solid var(--sa-line); }
-.sa-brand span { font-family:'Source Serif 4', Georgia, serif; font-size:1.25rem; font-weight:700; color:var(--sa-ink); letter-spacing:-.01em; }
+/* ── Home motion: one entrance on load; the hero card loops through sample sessions ── */
+.sa-grad { background:linear-gradient(100deg, var(--sa-accent) 10%, var(--sa-warn) 90%);
+  -webkit-background-clip:text; background-clip:text; color:transparent; }
+@keyframes sa-rise { from { opacity:0; transform:translateY(18px); } to { opacity:1; transform:none; } }
+@keyframes sa-settle {
+  from { opacity:0; transform:perspective(1400px) rotateX(16deg) rotateY(-18deg) translateY(28px) scale(.96); }
+  to { opacity:1; transform:none; } }
+/* Hero card loop: 4 sample sessions, one per 3.5s slot (14s cycle). In each slot the scan
+   sweeps (0-1.5s), the rows flip in, then the slot holds ~1s before the next session. */
+@keyframes sa-scan { 0% { transform:translateY(-100%); opacity:1; } 36% { opacity:1; }
+  43%, 100% { transform:translateY(290%); opacity:0; } }
+@keyframes sa-slot { 0%, 24.9% { opacity:1; visibility:visible; } 25%, 100% { opacity:0; visibility:hidden; } }
+/* Visible only inside its slot; the hidden tail covers the per-row stagger so nothing flashes at a swap. */
+@keyframes sa-flip { 0%, 10.7% { opacity:0; transform:perspective(400px) rotateX(-90deg); }
+  13.9%, 26% { opacity:1; transform:none; } 26.1%, 100% { opacity:0; } }
+@keyframes sa-grow { 0%, 1.4% { transform:scaleX(0); } 10%, 100% { transform:none; } }
+.sa-hero > * { animation:sa-rise .7s cubic-bezier(.2,.7,.2,1) both; }
+.sa-hero > :nth-child(2) { animation-delay:.08s; }
+.sa-hero > :nth-child(3) { animation-delay:.16s; }
+.sa-preview { position:relative; overflow:hidden; animation:sa-settle 1.1s cubic-bezier(.2,.7,.2,1) .15s both; }
+.sa-preview::after { content:""; position:absolute; inset:0 0 auto 0; height:36%; pointer-events:none;
+  background:linear-gradient(180deg, transparent, color-mix(in srgb, var(--sa-accent) 16%, transparent));
+  border-bottom:2px solid var(--sa-accent); transform:translateY(-100%); opacity:0;
+  animation:sa-scan 3.5s ease-in-out infinite; }
+.sa-slides { display:grid; }
+.sa-slide { grid-area:1 / 1; --d:calc(var(--s, 0) * 3.5s - 14s); animation:sa-slot 14s linear var(--d) infinite; }
+.sa-slide:not(:first-child) { visibility:hidden; } /* reduced motion: show only the first session */
+.sa-preview .sa-flip { display:inline-block; animation:sa-flip 14s cubic-bezier(.2,.7,.2,1) infinite;
+  animation-delay:calc(var(--d) + var(--i, 0) * .22s); }
+.sa-preview .sa-meter > span { transform-origin:left; animation:sa-grow 14s cubic-bezier(.2,.7,.2,1) var(--d) infinite; }
+/* "backwards", not "both": a held end state would override the hover lift. Selectors match
+   the bordered-container rule's specificity so the hover border wins. */
+[data-testid="stVerticalBlock"][data-test-scroll-behavior]:is(.st-key-sa_portal_student, .st-key-sa_portal_teacher) {
+  animation:sa-rise .7s cubic-bezier(.2,.7,.2,1) .35s backwards;
+  transition:transform .2s ease, border-color .2s ease, box-shadow .2s ease; }
+[data-testid="stVerticalBlock"][data-test-scroll-behavior].st-key-sa_portal_teacher { animation-delay:.45s; }
+[data-testid="stVerticalBlock"][data-test-scroll-behavior]:is(.st-key-sa_portal_student, .st-key-sa_portal_teacher):hover { transform:translateY(-2px);
+  border-color:color-mix(in srgb, var(--sa-accent) 45%, var(--sa-line-strong)) !important; box-shadow:0 14px 36px var(--sa-shadow); }
+:is(.st-key-sa_portal_student, .st-key-sa_portal_teacher) img { transition:transform .35s ease; }
+:is(.st-key-sa_portal_student, .st-key-sa_portal_teacher):hover img { transform:scale(1.03); }
+
+.sa-brand { display:flex; align-items:center; gap:.9rem; text-decoration:none; }
+.sa-brand img { height:60px; width:60px; border-radius:14px; object-fit:contain; background:#fff; padding:2px; border:1px solid var(--sa-line); }
+.sa-brand span { font-family:'Source Serif 4', Georgia, serif; font-size:2.2rem; font-weight:700; color:var(--sa-ink); letter-spacing:-.01em; }
 .sa-footer { margin-top:3.5rem; padding-top:1.1rem; border-top:1px solid var(--sa-line);
   display:flex; align-items:center; justify-content:space-between; gap:1rem; flex-wrap:wrap; }
 .sa-footer p { margin:0; color:var(--sa-muted) !important; font-size:.85rem; }
 .sa-footer img { height:26px; width:26px; object-fit:contain; vertical-align:middle; margin-left:.45rem; background:#fff; border-radius:6px; padding:1px; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition:none !important; animation:none !important; }
+  .stApp button:hover { transform:none !important; }
+}
 
 /* ── Small screens ────────────────────────────────────────────── */
 @media (max-width: 640px) {
@@ -319,7 +457,7 @@ div:has(> [role="listbox"]) { background:var(--sa-surface) !important; border:1p
   [data-testid="stButton"] > button, [data-testid="stDownloadButton"] > button { min-height:3rem; }
   [data-testid="stDialog"] [role="dialog"] { width:calc(100vw - 1rem) !important; max-width:calc(100vw - 1rem) !important; margin:.5rem !important; }
   .sa-stat { flex-basis:40%; padding:.8rem .85rem; }
-  .sa-preview { display:none; }
+  .sa-preview, [data-testid="stColumn"]:has(.sa-preview) { display:none; }
   .sa-card { padding:1rem; }
   .sa-footer { justify-content:center; text-align:center; }
 }
@@ -333,8 +471,7 @@ def style_base_layout() -> None:
     # Dialogs render outside .stApp, so every ".stApp <x>" rule also covers them.
     css = (
         _CSS.replace(".stApp ", ':is(.stApp, [data-testid="stDialog"]) ')
-        .replace("__DANGER_TEXT__", ", ".join(f"{s}, {s} *" for s in _DANGER.split(", ")))
-        .replace("__DANGER_HOVER__", ", ".join(f"{s}:hover" for s in _DANGER.split(", ")))
-        .replace("__DANGER__", _DANGER)
+        .replace("__TONES__", _tone_css())
     )
+    assert "<" not in css, "st.html drops a style block containing '<'"
     st.html(f"<style>{css_variables(is_dark_theme())}{css}</style>")

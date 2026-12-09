@@ -166,12 +166,12 @@ def add_photos_dialog():
         typ = "primary" if st.session_state.photo_tab == "upload" else "tertiary"
         if st.button("Upload files", type=typ, width="stretch", key="tab_upload"):
             st.session_state.photo_tab = "upload"
-            st.rerun()
+            st.rerun(scope="fragment")  # fragment scope: a full rerun closes the dialog
     with t2:
         typ = "primary" if st.session_state.photo_tab == "camera" else "tertiary"
         if st.button("Use camera", type=typ, width="stretch", key="tab_cam"):
             st.session_state.photo_tab = "camera"
-            st.rerun()
+            st.rerun(scope="fragment")
 
     st.markdown("<div style='margin-top:12px'></div>", unsafe_allow_html=True)
 
@@ -218,7 +218,7 @@ def add_photos_dialog():
                     st.toast(f"Added {added} photo(s) to workspace!")
                 else:
                     st.info("Selected photo(s) are already staged in your workspace.")
-                st.rerun()
+                st.rerun(scope="fragment")
 
     # ── Camera Mode ──
     if st.session_state.photo_tab == "camera":
@@ -227,7 +227,7 @@ def add_photos_dialog():
             added = _add_images_to_state([cam_photo])
             if added > 0:
                 st.toast("Photo added.")
-                st.rerun()
+                st.rerun(scope="fragment")
 
     # ── Staged Photos Summary & Preview ──
     staged_count = len(st.session_state.attendance_images)
@@ -246,11 +246,11 @@ def add_photos_dialog():
                         "Remove", key=f"dlg_del_{s_idx}", width="stretch", type="secondary"
                     ):
                         st.session_state.attendance_images.pop(s_idx)
-                        st.rerun()
+                        st.rerun(scope="fragment")
 
             if st.button("Clear All Photos", key="dlg_clear_all", type="secondary"):
                 st.session_state.attendance_images = []
-                st.rerun()
+                st.rerun(scope="fragment")
 
     st.divider()
 

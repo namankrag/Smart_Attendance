@@ -125,6 +125,7 @@ __all__ = [
     "get_attendance_records",
     "count_attendance_for_teacher",
     "get_session_counts",
+    "get_teacher_attendance_totals",
     "get_attendance_percentage",
     "get_teacher_subject_attendance_roster",
     "iter_attendance_csv",
@@ -1367,6 +1368,30 @@ def get_session_counts(subject_id: str) -> Dict[str, Any]:
         "total_classes": int(row.get("total_classes") or 0),
         "first_session_at": row.get("first_session_at"),
         "last_session_at": row.get("last_session_at"),
+    }
+
+
+@db_retry_read()
+def get_teacher_attendance_totals(
+    teacher_id: str, *, subject_id: Optional[str] = None
+) -> Dict[str, int]:
+    """Records-page totals in one RPC (migration 013).
+
+    Returns ``{"total_logs", "total_present", "total_sessions"}``: the same
+    numbers :func:`count_attendance_for_teacher` (all / present) and
+    :func:`get_session_counts` (summed per subject) give, from one query.
+    """
+    teacher_id = _require_id(teacher_id, "teacher_id")
+    if subject_id is not None:
+        subject_id = _require_id(subject_id, "subject_id")
+    response = supabase.rpc(
+        "teacher_attendance_totals",
+        {"p_teacher_id": teacher_id, "p_subject_id": subject_id},
+    ).execute()
+    row = (response.data or [{}])[0]
+    return {
+        key: int(row.get(key) or 0)
+        for key in ("total_logs", "total_present", "total_sessions")
     }
 
 

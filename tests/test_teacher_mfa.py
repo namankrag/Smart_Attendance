@@ -58,6 +58,7 @@ def test_teacher_dashboard_requires_and_verifies_totp(monkeypatch):
             return False
 
     monkeypatch.setattr(st, "form", lambda *args, **kwargs: Form(), raising=False)
+    monkeypatch.setattr(st, "columns", lambda spec, **kwargs: [Form() for _ in spec])
     monkeypatch.setattr(
         st,
         "form_submit_button",
@@ -131,3 +132,47 @@ def test_mfa_migration_enforces_aal2_for_teacher_data():
     assert "public.teacher_teaches_student" in migration
     assert "multi-factor authentication required" in migration
     assert "auth.jwt()->>'aal'" in migration
+
+
+def _token(**claims):
+    import base64
+    import json
+
+    body = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+    return f"h.{body}.s"
+
+
+def test_live_aal2_token_skips_supabase_round_trip(monkeypatch):
+    import time
+
+    import streamlit as st
+    from src.database import teacher_mfa
+
+    calls = []
+    monkeypatch.setattr(teacher_mfa, "_mfa_client", lambda: calls.append(1))
+    st.session_state.clear()
+    st.session_state["supabase_access_token"] = _token(aal="aal2", exp=time.time() + 600)
+
+    assert teacher_mfa.require_teacher_mfa() is True
+    assert calls == []
+
+
+def test_aal1_or_expired_token_still_checks_supabase(monkeypatch):
+    import time
+
+    import streamlit as st
+    from src.database import teacher_mfa
+
+    monkeypatch.setattr(st, "error", lambda *a, **k: None)
+    for claims in ({"aal": "aal1", "exp": time.time() + 600}, {"aal": "aal2", "exp": time.time() - 5}):
+        calls = []
+
+        def fail_closed():
+            calls.append(1)
+            raise RuntimeError("no session")
+
+        monkeypatch.setattr(teacher_mfa, "_mfa_client", fail_closed)
+        st.session_state.clear()
+        st.session_state["supabase_access_token"] = _token(**claims)
+        assert teacher_mfa.require_teacher_mfa() is False
+        assert calls == [1]

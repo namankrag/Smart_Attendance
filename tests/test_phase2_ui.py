@@ -393,3 +393,21 @@ def test_voice_job_poller_fragment_marks_failed(monkeypatch):
     dva._voice_job_poller_fragment(client, key, "sub1")
     assert st.session_state.get(f"{key}_voice_job_failed") is True
     assert key not in st.session_state
+
+
+def test_discard_keeps_photos_but_save_clears_them(monkeypatch):
+    import streamlit as st
+    from src.components import dialog_attend_result as dar
+
+    class State(dict):
+        __getattr__ = dict.__getitem__
+        __setattr__ = dict.__setitem__
+
+    state = State(attendance_images=["photo"], run_key=["results"])
+    monkeypatch.setattr(st, "session_state", state)
+
+    dar._clear_result_state("run_key", clear_photos=False)  # Discard & Close
+    assert state["attendance_images"] == ["photo"] and "run_key" not in state
+
+    dar._clear_result_state("run_key")  # Save and Confirm
+    assert state["attendance_images"] == []

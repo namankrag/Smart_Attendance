@@ -29,19 +29,22 @@ def subject_card(
             for _icon, label, value in stats
         ) + "</div>"
 
-    st.html(
-        '<div class="sa-card"><div class="sa-card__head"><div>'
-        f'<p class="sa-card__title">{_html.escape(str(name))}</p>'
-        '<div class="sa-card__meta">'
-        f'<span class="sa-badge">{_html.escape(str(code))}</span>'
-        f"<span>Section {_html.escape(str(section))}</span>"
-        f"</div></div>{pct_html}</div>"
-        f"{meter}{facts}"
-        "</div>"
-    )
+    # One bordered container holds the summary and its buttons, so the
+    # actions read as part of this card rather than the next one.
+    with st.container(border=True):
+        st.html(
+            '<div class="sa-card sa-card--bare"><div class="sa-card__head"><div>'
+            f'<p class="sa-card__title">{_html.escape(str(name))}</p>'
+            '<div class="sa-card__meta">'
+            f'<span class="sa-badge">{_html.escape(str(code))}</span>'
+            f"<span>Section {_html.escape(str(section))}</span>"
+            f"</div></div>{pct_html}</div>"
+            f"{meter}{facts}"
+            "</div>"
+        )
 
-    if action_callback:
-        action_callback()
+        if action_callback:
+            action_callback()
 
-    if footer_callback:
-        footer_callback()
+        if footer_callback:
+            footer_callback()

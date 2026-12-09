@@ -11,7 +11,8 @@ import streamlit as st
 
 __all__ = ["style_bg_home", "style_bg_dashboard"]
 
-_FLAT = "<style>.stApp { background: var(--sa-bg) !important; }</style>"
+# Colour only: base_layout layers the ruled grid on top as background-image.
+_FLAT = "<style>.stApp { background-color: var(--sa-bg) !important; }</style>"
 
 
 def style_bg_home() -> None:

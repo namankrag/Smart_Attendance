@@ -544,11 +544,13 @@ def test_rest_api_token_cache_hits_then_expires():
         "from worker import rest_api as r",
         "now = [1000.0]",
         "r.time.monotonic = lambda: now[0]",
-        "r._remember_user_id('jwt-a', 'user-1')",
-        "assert r._cached_user_id('jwt-a') == 'user-1'",
-        "assert r._cached_user_id('jwt-b') is None",
+        "client_a = object()",
+        "r._remember_session('jwt-a', 'user-1', client_a)",
+        "assert r._cached_session('jwt-a') == ('user-1', client_a)",
+        # A different token never gets another token's client.
+        "assert r._cached_session('jwt-b') is None",
         "now[0] += r._TOKEN_CACHE_SECONDS + 1",
-        "assert r._cached_user_id('jwt-a') is None",
+        "assert r._cached_session('jwt-a') is None",
     ])
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     subprocess.run([sys.executable, "-c", code], cwd=root, check=True)

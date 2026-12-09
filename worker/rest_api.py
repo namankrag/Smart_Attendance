@@ -96,25 +96,28 @@ class AttendanceUpdate(BaseModel):
     is_present: bool
 
 
-# Each auth.get_user call is a full Supabase round trip; caching a verified
-# token briefly halves data-call latency. PostgREST still enforces JWT expiry.
+# Each auth.get_user call is a full Supabase round trip, and building a
+# client costs ~200 ms and a fresh TLS connection; caching the verified token
+# with its own client (authed with that token only, never shared across
+# tokens) cuts both. PostgREST still enforces JWT expiry.
 # shortcut: per-process cache, a revoked session stays usable here for up to
 # _TOKEN_CACHE_SECONDS; move to a shared store if the worker runs >1 replica.
 _TOKEN_CACHE_SECONDS = 60.0
 _TOKEN_CACHE_MAX = 1024
-_verified_tokens: dict[str, tuple[float, str]] = {}
+_verified_tokens: dict[str, tuple[float, str, Any]] = {}
 
 
-def _cached_user_id(jwt: str) -> Optional[str]:
+def _cached_session(jwt: str) -> Optional[tuple[str, Any]]:
+    """``(user_id, client)`` for a recently verified token, else ``None``."""
     hit = _verified_tokens.get(hashlib.sha256(jwt.encode("utf-8")).hexdigest())
-    return hit[1] if hit and hit[0] > time.monotonic() else None
+    return (hit[1], hit[2]) if hit and hit[0] > time.monotonic() else None
 
 
-def _remember_user_id(jwt: str, user_id: str) -> None:
+def _remember_session(jwt: str, user_id: str, client: Any) -> None:
     if len(_verified_tokens) >= _TOKEN_CACHE_MAX:
         _verified_tokens.clear()
     key = hashlib.sha256(jwt.encode("utf-8")).hexdigest()
-    _verified_tokens[key] = (time.monotonic() + _TOKEN_CACHE_SECONDS, user_id)
+    _verified_tokens[key] = (time.monotonic() + _TOKEN_CACHE_SECONDS, user_id, client)
 
 
 def _user_id(request: Request) -> str:
@@ -244,9 +247,11 @@ def install_rest_api(app: FastAPI, worker_config) -> None:
                 status_code=503,
             )
 
-        client = _create_supabase_client(url, anon_key)
-        user_id = _cached_user_id(jwt.strip())
-        if user_id is None:
+        cached = _cached_session(jwt.strip())
+        if cached is not None:
+            user_id, client = cached
+        else:
+            client = _create_supabase_client(url, anon_key)
             try:
                 result = await run_in_threadpool(client.auth.get_user, jwt.strip())
                 user = getattr(result, "user", None)
@@ -255,9 +260,8 @@ def install_rest_api(app: FastAPI, worker_config) -> None:
                     raise ValueError("missing user id")
             except Exception:
                 return JSONResponse({"detail": "invalid or expired Supabase token"}, status_code=401)
-            _remember_user_id(jwt.strip(), str(user_id))
-
-        client.postgrest.auth(jwt.strip())
+            client.postgrest.auth(jwt.strip())
+            _remember_session(jwt.strip(), str(user_id), client)
         request.state.supabase_client = client
         request.state.supabase_user_id = str(user_id)
         return await call_next(request)

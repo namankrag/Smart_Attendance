@@ -8,8 +8,10 @@ import streamlit as st
 from src.database.auth_session import (
     SUPABASE_ACCESS_TOKEN_KEY,
     SUPABASE_REFRESH_TOKEN_KEY,
+    _jwt_is_expired,
     get_authenticated_supabase_client,
     get_auth_jwt,
+    jwt_claims,
     store_supabase_session,
 )
 
@@ -87,6 +89,13 @@ def _submit_code(mfa: Any, factor_id: str, code: str) -> bool:
 
 def require_teacher_mfa() -> bool:
     """Return true only for AAL2 sessions; render enrollment/challenge otherwise."""
+    # Fast path: a live stored token that already carries aal2 needs no
+    # Supabase round trip (~1 s per rerun). The database's RLS
+    # (migrations/008_teacher_mfa.sql) checks this same signed claim, so a
+    # token that is not really aal2 still cannot read teacher data.
+    token = get_auth_jwt()
+    if token and not _jwt_is_expired(token) and jwt_claims(token).get("aal") == "aal2":
+        return True
     try:
         client = _mfa_client()
         mfa = client.auth.mfa
@@ -106,29 +115,44 @@ def require_teacher_mfa() -> bool:
             None,
         )
 
-        if next_level == "aal2":
-            if verified_factor is None:
-                st.error("Multi-factor authentication is unavailable. Please try again later.")
-                return False
-            factor_id = _field(verified_factor, "id")
-            st.subheader("Verify your authenticator")
-            st.info("Enter the current code from your authenticator app to continue.")
-        else:
-            factor_id = st.session_state.get(_PENDING_FACTOR_KEY)
-            secret = st.session_state.get(_PENDING_SECRET_KEY)
-            if not factor_id or not secret:
-                _begin_enrollment(mfa)
-                factor_id = st.session_state[_PENDING_FACTOR_KEY]
-                secret = st.session_state[_PENDING_SECRET_KEY]
-            st.subheader("Set up multi-factor authentication")
-            st.info("Add this setup key to an authenticator app, then enter its current code.")
-            st.markdown(f"Setup key: `{secret}`")
+        # Same brand bar, centred column and page head as the teacher sign-in screen.
+        from src.components.header import header_dashboard
 
-        with st.form("teacher_mfa_form", clear_on_submit=True):
-            code = st.text_input(
-                "Authenticator code", type="password", max_chars=8, key=_CODE_KEY
+        header_dashboard()
+        _, column, _ = st.columns([1, 1.5, 1])
+        with column:
+            if next_level == "aal2":
+                if verified_factor is None:
+                    st.error("Multi-factor authentication is unavailable. Please try again later.")
+                    return False
+                factor_id = _field(verified_factor, "id")
+                title = "Verify your authenticator"
+                lead = "Enter the current code from your authenticator app to continue."
+            else:
+                factor_id = st.session_state.get(_PENDING_FACTOR_KEY)
+                secret = st.session_state.get(_PENDING_SECRET_KEY)
+                if not factor_id or not secret:
+                    _begin_enrollment(mfa)
+                    factor_id = st.session_state[_PENDING_FACTOR_KEY]
+                    secret = st.session_state[_PENDING_SECRET_KEY]
+                title = "Set up multi-factor authentication"
+                lead = "Add this setup key to an authenticator app, then enter its current code."
+            st.html(
+                '<div class="sa-page-head">'
+                '<p class="sa-kicker sa-kicker--accent">Teacher portal</p>'
+                f"<h1>{title}</h1>"
+                f'<p class="sa-lead">{lead}</p></div>'
             )
-            submitted = st.form_submit_button("Verify and continue")
+            if next_level != "aal2":
+                st.markdown(f"Setup key: `{secret}`")
+
+            with st.form("teacher_mfa_form", clear_on_submit=True, border=False):
+                code = st.text_input(
+                    "Authenticator code", type="password", max_chars=8, key=_CODE_KEY
+                )
+                submitted = st.form_submit_button(
+                    "Verify and continue", type="primary", width="stretch"
+                )
         if submitted:
             if _submit_code(mfa, factor_id, str(code or "").strip()):
                 _persist_auth_session(client)

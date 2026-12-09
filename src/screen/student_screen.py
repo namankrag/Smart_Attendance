@@ -823,8 +823,9 @@ def student_screen():
                     # Three dropdowns, not st.date_input: Streamlit 1.68's
                     # calendar only lists ~20 years around the shown year,
                     # so 1990 was unreachable from its year menu.
-                    st.markdown(
-                        "Date of birth (to check whether a parent/guardian must also consent)"
+                    st.html(
+                        '<p class="sa-label">Date of birth '
+                        "<span>(to check whether a parent/guardian must also consent)</span></p>"
                     )
                     dob_day_col, dob_month_col, dob_year_col = st.columns(3)
                     dob_day = dob_day_col.selectbox(
@@ -837,7 +838,8 @@ def student_screen():
                         label_visibility="collapsed", key="reg_stud_dob_month",
                     )
                     dob_year = dob_year_col.selectbox(
-                        "Year", range(1990, date.today().year + 1), index=None,
+                        # Newest first: most students were born in the last ~25 years.
+                        "Year", range(date.today().year, 1989, -1), index=None,
                         placeholder="Year", label_visibility="collapsed",
                         key="reg_stud_dob_year",
                     )

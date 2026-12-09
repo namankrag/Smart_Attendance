@@ -94,7 +94,7 @@ def session_detail_dialog(subject_id, timestamp, subject_name, filter_type, teac
         with col2:
             if is_present_view:
                 if st.button(
-                    "Mark absent", key=f"toggle_{log_id}", type="secondary", width="stretch"
+                    "Mark absent", key=f"mark_absent_{log_id}", type="secondary", width="stretch"
                 ):
                     try:
                         _call_with_teacher_id(
@@ -108,7 +108,7 @@ def session_detail_dialog(subject_id, timestamp, subject_name, filter_type, teac
                         st.rerun()
             else:
                 if st.button(
-                    "Mark present", key=f"toggle_{log_id}", type="primary", width="stretch"
+                    "Mark present", key=f"mark_present_{log_id}", type="primary", width="stretch"
                 ):
                     try:
                         _call_with_teacher_id(

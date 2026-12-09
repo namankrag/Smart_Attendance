@@ -114,6 +114,7 @@ _LOGOUT_PREFIXES = (
 
 __all__ = [
     "SUPABASE_ACCESS_TOKEN_KEY",
+    "jwt_claims",
     "SUPABASE_REFRESH_TOKEN_KEY",
     "GOOGLE_ID_TOKEN_KEY",
     "is_google_logged_in",
@@ -186,14 +187,24 @@ def _user_value(user: Any, key: str) -> Any:
         return getattr(user, key, None)
 
 
-def _jwt_is_expired(token: str) -> bool:
-    """Treat malformed or near-expiry JWTs as unusable for a new exchange."""
+def jwt_claims(token: str) -> dict:
+    """Unverified JWT payload, ``{}`` when malformed.
+
+    Only for reading our own stored Supabase token; Supabase/PostgREST
+    verify the signature whenever the token is used.
+    """
     try:
         payload = token.split(".")[1]
         payload += "=" * (-len(payload) % 4)
-        expires_at = json.loads(base64.urlsafe_b64decode(payload)).get("exp")
+        claims = json.loads(base64.urlsafe_b64decode(payload))
     except (AttributeError, IndexError, TypeError, ValueError, binascii.Error):
-        return True
+        return {}
+    return claims if isinstance(claims, dict) else {}
+
+
+def _jwt_is_expired(token: str) -> bool:
+    """Treat malformed or near-expiry JWTs as unusable for a new exchange."""
+    expires_at = jwt_claims(token).get("exp")
     return (
         not isinstance(expires_at, (int, float))
         or isinstance(expires_at, bool)

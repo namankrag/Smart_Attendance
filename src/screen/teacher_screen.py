@@ -31,6 +31,7 @@ try:
         get_attendance_records,
         count_attendance_for_teacher,
         get_session_counts,
+        get_teacher_attendance_totals,
         get_teacher_subject_attendance_roster,
         iter_attendance_csv,
         delete_attendance_session,
@@ -41,6 +42,7 @@ except ImportError:  # pragma: no cover
     get_attendance_records = None  # type: ignore[assignment]
     count_attendance_for_teacher = None  # type: ignore[assignment]
     get_session_counts = None  # type: ignore[assignment]
+    get_teacher_attendance_totals = None  # type: ignore[assignment]
     get_teacher_subject_attendance_roster = None  # type: ignore[assignment]
     iter_attendance_csv = None  # type: ignore[assignment]
     delete_attendance_session = None  # type: ignore[assignment]
@@ -362,7 +364,7 @@ def take_attendance():
                 width="stretch",
                 key="btn_analyze_faces",
             ):
-                with st.spinner("Executing facial feature extraction..."):
+                with st.spinner("Matching faces to the class list..."):
                     if get_teacher_subject_attendance_roster is None:
                         logger.error("Teacher-safe attendance roster is unavailable")
                         st.error("Could not load enrolled students. Please try again.")
@@ -521,7 +523,6 @@ def manage_subjects():
                             bound_sub["subject_code"],
                             teacher_id=teacher_id,
                         )
-                st.space()
 
             return footer
 
@@ -585,6 +586,115 @@ def subject_roster_attendance_dialog(subject_id: str, subject_name: str) -> None
     )
 
 
+@st.fragment
+def _session_cards(summary, teacher_id):
+    """One card per saved session, with its present/absent/enrolled/delete actions.
+
+    A fragment: clicking a card button reruns only this list with the rows the
+    page already loaded, so a dialog opens without re-querying every count.
+    The dialogs call st.rerun() after a change, which refreshes the whole page.
+    """
+    for _, row in summary.iterrows():
+        present = int(row["Present_Count"])
+        total = int(row["Total_Count"])
+        absent = total - present
+        pct = round(present / total * 100) if total else 0
+        raw_session_id = row["session_id"]
+        session_id = None if pd.isna(raw_session_id) else str(raw_session_id)
+        session_key = session_id or str(row["ts_group"] or "unknown")
+
+        # Same 75% / 40% thresholds as subject_card and the student view.
+        tone = "ok" if pct >= 75 else "warn" if pct >= 40 else "bad"
+        subject_name = html.escape(str(row["Subject"]))
+        subject_code = html.escape(str(row["Subject Code"]))
+        time_label = html.escape(str(row["Time"]))
+        card_html = (
+            '<div class="sa-card sa-card--bare">'
+            '<div class="sa-card__head"><div>'
+            f'<p class="sa-card__title">{subject_name}</p>'
+            f'<div class="sa-card__meta"><span class="sa-badge">{subject_code}</span>'
+            f"<span>{time_label}</span></div></div>"
+            f'<span class="sa-pct sa-tone-{tone}">{pct}%</span></div>'
+            f'<div class="sa-meter"><span class="sa-fill-{tone}" style="width:{pct}%;"></span></div>'
+            "</div>"
+        )
+        with st.container(border=True):
+            st.html(card_html)
+
+            with st.container(key=f"sa_actions_{row['subject_id']}_{session_key}"):
+                b1, b2, b3, b4 = st.columns(4)
+                with b1:
+                    if st.button(
+                        f"{present} present",
+                        key=f"pres_{row['subject_id']}_{session_key}",
+                        icon=":material/check_circle:",
+                        width="stretch",
+                    ):
+                        session_detail_dialog(
+                            int(row["subject_id"])
+                            if str(row["subject_id"]).isdigit()
+                            else row["subject_id"],
+                            row["raw_timestamp"],
+                            str(row["Subject"]),
+                            "present",
+                            teacher_id=teacher_id,
+                        )
+                with b2:
+                    if st.button(
+                        f"{absent} absent",
+                        icon=":material/cancel:",
+                        width="stretch",
+                        key=f"abs_{row['subject_id']}_{session_key}",
+                        type="secondary",
+                    ):
+                        session_detail_dialog(
+                            int(row["subject_id"])
+                            if str(row["subject_id"]).isdigit()
+                            else row["subject_id"],
+                            row["raw_timestamp"],
+                            str(row["Subject"]),
+                            "absent",
+                            teacher_id=teacher_id,
+                        )
+                with b3:
+                    if st.button(
+                        f"{total} enrolled",
+                        icon=":material/group:",
+                        key=f"tot_{row['subject_id']}_{session_key}",
+                        type="secondary",
+                        width="stretch",
+                    ):
+                        subject_roster_attendance_dialog(
+                            str(row["subject_id"]), str(row["Subject"])
+                        )
+                with b4:
+                    if not session_id or delete_attendance_session is None:
+                        st.button(
+                            "Delete session",
+                            disabled=True,
+                            width="stretch",
+                            help=(
+                                "This session cannot be deleted because its session ID is unavailable."
+                                if not session_id
+                                else "Session deletion is unavailable right now."
+                            ),
+                            key=f"delete_session_unavailable_{row['subject_id']}_{session_key}",
+                        )
+                    elif st.button(
+                        "Delete session",
+                        icon=":material/delete:",
+                        type="secondary",
+                        width="stretch",
+                        key=f"delete_session_{row['subject_id']}_{session_key}",
+                    ):
+                        confirm_delete_attendance_session(
+                            str(session_id),
+                            str(row["Subject"]),
+                            str(row["Time"]),
+                            teacher_id,
+                        )
+
+
 def attendance_records():
     """Attendance Records — Phase 1: paginated, filterable, CSV export.
 
@@ -634,27 +744,41 @@ def attendance_records():
     subject_filter = subject_labels.get(subject_label)
 
     # --- Totals from SQL counts (not from loaded rows) --------------------
+    # One RPC (migration 013) instead of 2 counts + 1 call per subject.
     try:
-        total_logs = count_attendance_for_teacher(teacher_id, subject_id=subject_filter)
-        total_present = count_attendance_for_teacher(
-            teacher_id, subject_id=subject_filter, is_present=True
-        )
+        totals = get_teacher_attendance_totals(teacher_id, subject_id=subject_filter)
+        total_logs = totals["total_logs"]
+        total_present = totals["total_present"]
+        total_sessions = totals["total_sessions"]
     except Exception:
-        logger.exception("Failed to count attendance records")
-        st.error("Could not load attendance records. Please try again.")
-        return
-    total_sessions = 0
-    if get_session_counts is not None:
-        scoped_subjects = [
-            s
-            for s in (subjects or [])
-            if subject_filter is None or s.get("subject_id") == subject_filter
-        ]
-        for s in scoped_subjects:
-            try:
-                total_sessions += int(get_session_counts(s["subject_id"]).get("total_classes", 0))
-            except Exception:
-                logger.exception("Session count failed for subject %s", s.get("subject_id"))
+        # shortcut: until migrations/013 is applied this costs one failed call
+        # plus the old counts; delete this branch once 013 is applied everywhere.
+        logger.warning(
+            "teacher_attendance_totals unavailable (apply migrations/013); "
+            "using separate counts",
+            exc_info=True,
+        )
+        try:
+            total_logs = count_attendance_for_teacher(teacher_id, subject_id=subject_filter)
+            total_present = count_attendance_for_teacher(
+                teacher_id, subject_id=subject_filter, is_present=True
+            )
+        except Exception:
+            logger.exception("Failed to count attendance records")
+            st.error("Could not load attendance records. Please try again.")
+            return
+        total_sessions = 0
+        if get_session_counts is not None:
+            scoped_subjects = [
+                s
+                for s in (subjects or [])
+                if subject_filter is None or s.get("subject_id") == subject_filter
+            ]
+            for s in scoped_subjects:
+                try:
+                    total_sessions += int(get_session_counts(s["subject_id"]).get("total_classes", 0))
+                except Exception:
+                    logger.exception("Session count failed for subject %s", s.get("subject_id"))
     avg_pct = round(total_present / total_logs * 100) if total_logs else 0
 
     if total_logs == 0:
@@ -682,21 +806,30 @@ def attendance_records():
         st.error("Could not load attendance records. Please try again.")
         return
 
-    # --- Streaming CSV export (DB pages streamed; see db.iter_attendance_csv) ---
-    if iter_attendance_csv is not None:
+    # --- CSV export, built only when asked for (DB pages streamed; see
+    # db.iter_attendance_csv). Building it on every page load cost a database
+    # round trip per page of records. The download button lives for this run
+    # only, so it never offers a stale file.
+    if iter_attendance_csv is not None and st.button(
+        "Export CSV", icon=":material/download:", key="btn_export_records_csv"
+    ):
         try:
             csv_text = "".join(iter_attendance_csv(teacher_id, subject_id=subject_filter))
+        except Exception:
+            # Export is a convenience, not the page: log, tell the user, continue.
+            logger.exception("Attendance CSV export failed")
+            st.error("Could not build the CSV export. Please try again.")
+        else:
             st.download_button(
-                "Export CSV",
+                "Download attendance_records.csv",
                 data=csv_text,
                 file_name="attendance_records.csv",
                 mime="text/csv",
                 icon=":material/download:",
-                key="btn_export_records_csv",
+                type="primary",
+                on_click="ignore",
+                key="btn_download_records_csv",
             )
-        except Exception:
-            # Export is a convenience, not the page: log and continue.
-            logger.exception("Attendance CSV export failed")
 
     # Session cards below group THIS page's records by session.
     data = []
@@ -751,103 +884,7 @@ def attendance_records():
         + "</div>"
     )
 
-    for _, row in summary.iterrows():
-        present = int(row["Present_Count"])
-        total = int(row["Total_Count"])
-        absent = total - present
-        pct = int(present / total * 100) if total else 0
-        raw_session_id = row["session_id"]
-        session_id = None if pd.isna(raw_session_id) else str(raw_session_id)
-        session_key = session_id or str(row["ts_group"] or "unknown")
-
-        tone = "ok" if pct >= 70 else "warn" if pct >= 40 else "bad"
-        subject_name = html.escape(str(row["Subject"]))
-        subject_code = html.escape(str(row["Subject Code"]))
-        time_label = html.escape(str(row["Time"]))
-        card_html = (
-            '<div class="sa-card" style="margin-bottom:.5rem;">'
-            '<div class="sa-card__head"><div>'
-            f'<p class="sa-card__title">{subject_name}</p>'
-            f'<div class="sa-card__meta"><span class="sa-badge">{subject_code}</span>'
-            f"<span>{time_label}</span></div></div>"
-            f'<span class="sa-pct sa-tone-{tone}">{pct}%</span></div>'
-            f'<div class="sa-meter"><span class="sa-fill-{tone}" style="width:{pct}%;"></span></div>'
-            "</div>"
-        )
-        st.html(card_html)
-
-        with st.container(key=f"sa_actions_{row['subject_id']}_{session_key}"):
-            b1, b2, b3, b4 = st.columns(4)
-            with b1:
-                if st.button(
-                    f"{present} present",
-                    key=f"pres_{row['subject_id']}_{session_key}",
-                    icon=":material/check_circle:",
-                    width="stretch",
-                ):
-                    session_detail_dialog(
-                        int(row["subject_id"])
-                        if str(row["subject_id"]).isdigit()
-                        else row["subject_id"],
-                        row["raw_timestamp"],
-                        str(row["Subject"]),
-                        "present",
-                        teacher_id=teacher_id,
-                    )
-            with b2:
-                if st.button(
-                    f"{absent} absent",
-                    icon=":material/cancel:",
-                    width="stretch",
-                    key=f"abs_{row['subject_id']}_{session_key}",
-                    type="secondary",
-                ):
-                    session_detail_dialog(
-                        int(row["subject_id"])
-                        if str(row["subject_id"]).isdigit()
-                        else row["subject_id"],
-                        row["raw_timestamp"],
-                        str(row["Subject"]),
-                        "absent",
-                        teacher_id=teacher_id,
-                    )
-            with b3:
-                if st.button(
-                    f"{total} enrolled",
-                    icon=":material/group:",
-                    key=f"tot_{row['subject_id']}_{session_key}",
-                    type="secondary",
-                    width="stretch",
-                ):
-                    subject_roster_attendance_dialog(
-                        str(row["subject_id"]), str(row["Subject"])
-                    )
-            with b4:
-                if not session_id or delete_attendance_session is None:
-                    st.button(
-                        "Delete session",
-                        disabled=True,
-                        width="stretch",
-                        help=(
-                            "This session cannot be deleted because its session ID is unavailable."
-                            if not session_id
-                            else "Session deletion is unavailable right now."
-                        ),
-                        key=f"delete_session_unavailable_{row['subject_id']}_{session_key}",
-                    )
-                elif st.button(
-                    "Delete session",
-                    icon=":material/delete:",
-                    type="secondary",
-                    width="stretch",
-                    key=f"delete_session_{row['subject_id']}_{session_key}",
-                ):
-                    confirm_delete_attendance_session(
-                        str(session_id),
-                        str(row["Subject"]),
-                        str(row["Time"]),
-                        teacher_id,
-                    )
+    _session_cards(summary, teacher_id)
 
     # --- Pagination controls (Phase 1) --------------------------------------
     p_col1, p_col2, p_col3 = st.columns([1, 2, 1])

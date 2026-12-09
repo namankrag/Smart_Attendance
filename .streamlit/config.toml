@@ -17,4 +17,4 @@ maxUploadSize = 200
 # and fighting the in-app switch.
 [theme]
 base = "light"
-primaryColor = "#2f8a66"
+primaryColor = "#c9971c"  # native widgets (checkbox, slider); brand chalk-yellow

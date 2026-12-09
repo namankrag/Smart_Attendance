@@ -9,39 +9,66 @@ from src.ui.images import image_file
 
 _IMG_DIR = Path(__file__).resolve().parents[2] / "img"
 
-# Sample session drawn in the hero: the product's own result screen,
+# Sample sessions cycled in the hero: the product's own result screen,
 # rendered as HTML (illustrative rows, not real students).
-_SAMPLE_ROWS = (
-    ("Aarav Sharma", "1CS21CS004", True),
-    ("Kabir Rao", "1CS21CS022", False),
-    ("Meera Iyer", "1CS21CS031", True),
+# The CSS cycle in base_layout.py (sa-slot, 14s = 4 slots x 3.5s) assumes exactly 4 sessions.
+_SAMPLE_SESSIONS = (
+    ("10:05", "Data Structures", "CS301", "Section A · 3 photos", 29, 32, (
+        ("Aarav Sharma", "1CS21CS004", True),
+        ("Kabir Rao", "1CS21CS022", False),
+        ("Meera Iyer", "1CS21CS031", True),
+    )),
+    ("11:20", "Operating Systems", "CS402", "Section B · 2 photos", 41, 48, (
+        ("Diya Menon", "1CS21CS011", True),
+        ("Rohan Gupta", "1CS21CS045", True),
+        ("Ishaan Verma", "1CS21CS053", False),
+    )),
+    ("13:40", "Database Systems", "CS355", "Section C · voice roll call", 26, 38, (
+        ("Ananya Pillai", "1CS21CS007", False),
+        ("Vihaan Joshi", "1CS21CS060", True),
+        ("Saanvi Reddy", "1CS21CS038", False),
+    )),
+    ("15:15", "Computer Networks", "CS371", "Section A · 4 photos", 36, 40, (
+        ("Arjun Nair", "1CS21CS002", True),
+        ("Nisha Kulkarni", "1CS21CS029", True),
+        ("Tanvi Bhat", "1CS21CS057", False),
+    )),
 )
 
 
-def _hero_preview() -> str:
-    rows = "".join(
-        f'<div class="sa-row"><span class="sa-dot {"sa-fill-ok" if present else "sa-fill-bad"}"></span>'
+def _hero_slide(s: int, session) -> str:
+    time, title, code, meta, present_n, enrolled, rows = session
+    pct = round(present_n * 100 / enrolled)
+    tone = "ok" if pct >= 75 else "warn"
+    rows_html = "".join(
+        f'<div class="sa-row" style="--i:{i};"><span class="sa-dot {"sa-fill-ok" if present else "sa-fill-bad"}"></span>'
         f'<div class="sa-row__main">{name}<div class="sa-row__sub">{usn}</div></div>'
-        f'<span class="{"sa-tone-ok" if present else "sa-tone-bad"}" style="font-size:.85rem;font-weight:600;">'
+        f'<span class="sa-flip {"sa-tone-ok" if present else "sa-tone-bad"}" style="font-size:.85rem;font-weight:600;">'
         f'{"Present" if present else "Absent"}</span></div>'
-        for name, usn, present in _SAMPLE_ROWS
+        for i, (name, usn, present) in enumerate(rows)
     )
     return (
-        '<div class="sa-card sa-preview" aria-hidden="true">'
+        f'<div class="sa-slide" style="--s:{s};">'
         '<div class="sa-card__head"><div>'
-        '<p class="sa-kicker">Session saved · 10:05</p>'
-        '<p class="sa-card__title" style="margin-top:.3rem;">Data Structures</p>'
-        '<div class="sa-card__meta"><span class="sa-badge">CS301</span><span>Section A · 3 photos</span></div>'
+        f'<p class="sa-kicker">Session saved · {time}</p>'
+        f'<p class="sa-card__title" style="margin-top:.3rem;">{title}</p>'
+        f'<div class="sa-card__meta"><span class="sa-badge">{code}</span><span>{meta}</span></div>'
         "</div>"
-        '<span class="sa-pct sa-tone-ok">91%</span></div>'
+        f'<span class="sa-pct sa-tone-{tone}">{pct}%</span></div>'
+        f'<div class="sa-meter"><span class="sa-fill-{tone}" style="width:{pct}%;"></span></div>'
         '<div class="sa-stats" style="margin:1rem 0 .9rem;">'
-        '<div class="sa-stat sa-stat--ok"><div class="sa-stat__value">29</div><div class="sa-stat__label">Present</div></div>'
-        '<div class="sa-stat sa-stat--bad"><div class="sa-stat__value">3</div><div class="sa-stat__label">Absent</div></div>'
-        '<div class="sa-stat"><div class="sa-stat__value">32</div><div class="sa-stat__label">Enrolled</div></div>'
+        f'<div class="sa-stat sa-stat--ok"><div class="sa-stat__value">{present_n}</div><div class="sa-stat__label">Present</div></div>'
+        f'<div class="sa-stat sa-stat--bad"><div class="sa-stat__value">{enrolled - present_n}</div><div class="sa-stat__label">Absent</div></div>'
+        f'<div class="sa-stat"><div class="sa-stat__value">{enrolled}</div><div class="sa-stat__label">Enrolled</div></div>'
         "</div>"
-        f'<div class="sa-list" style="margin-bottom:0;">{rows}</div>'
+        f'<div class="sa-list" style="margin-bottom:0;">{rows_html}</div>'
         "</div>"
     )
+
+
+def _hero_preview() -> str:
+    slides = "".join(_hero_slide(s, session) for s, session in enumerate(_SAMPLE_SESSIONS))
+    return f'<div class="sa-card sa-preview" aria-hidden="true"><div class="sa-slides">{slides}</div></div>'
 
 
 def _portal(kicker: str, title: str, text: str) -> str:
@@ -63,7 +90,7 @@ def home_screen(student_page, teacher_page):
         st.html(
             '<div class="sa-hero">'
             '<p class="sa-kicker">Classroom attendance</p>'
-            "<h1>Take the register from one photo of the class.</h1>"
+            '<h1>Take the register from <span class="sa-grad">one photo</span> of the class.</h1>'
             '<p class="sa-lead">Teachers upload a classroom photo or record a roll call. '
             "SmartClass matches each face or voice to the enrolled list and saves the session, "
             "so students can check their own attendance the same day.</p>"

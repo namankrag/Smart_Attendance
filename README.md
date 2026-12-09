@@ -220,7 +220,7 @@ Copy `.streamlit/secrets.toml.example` to `.streamlit/secrets.toml` and fill in 
 ```toml
 SUPABASE_URL = "YOUR_SUPABASE_URL"
 SUPABASE_KEY = "YOUR_SUPABASE_ANON_KEY"
-DATA_API_URL = "http://localhost:8000"
+DATA_API_URL = "http://127.0.0.1:8000"  # not localhost: Windows tries IPv6 first (~2 s per call)
 API_INTERNAL_TOKEN = "THE_SAME_LONG_RANDOM_VALUE_AS_IN_DOT_ENV"
 ```
 
