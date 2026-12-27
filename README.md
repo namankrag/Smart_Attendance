@@ -2,12 +2,11 @@
 
 > Making attendance faster using AI.
 
-[![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://attend-dev.streamlit.app/)
-[![Live Demo](https://img.shields.io/badge/Live%20Demo-attend--dev.streamlit.app-FF4B4B?style=flat&logo=streamlit&logoColor=white)](https://attend-dev.streamlit.app/)
+[![Railway Deployment](https://img.shields.io/badge/Hosted%20on-Railway-0B0D0E?style=flat&logo=railway&logoColor=white)](https://web-production-6480154d.up.railway.app/)
 
-🚀 **Live App:** [https://attend-dev.streamlit.app/](https://attend-dev.streamlit.app/)
+🚀 **Live App:** [https://web-production-6480154d.up.railway.app/](https://web-production-6480154d.up.railway.app/)
 
-SmartClass is a web-based attendance management system built with **Python** and **Streamlit**. It replaces manual roll calls with AI-driven **face recognition** and **voice recognition**, screens face login with **heuristic liveness checks** (see [Honest Threat Model & Limitations](#-honest-threat-model--limitations) — these are not presentation-attack detection), and lets students join classes instantly through **QR codes / join links**. Teachers and students each get their own dashboard, and all data is stored in a **Supabase** backend.
+SmartClass is a classroom attendance system built with **Python**, **Streamlit**, **FastAPI**, and **Supabase**. The live Railway profile has a public web app, a private authenticated data API, and the dlib face-recognition flow. Legacy voice inference and the newer ONNX face/voice worker are present in the repository but are not part of the live Railway profile. Face login uses heuristic liveness checks that do not reliably stop printed photos or video replays; see [Honest Threat Model & Limitations](#-honest-threat-model--limitations). Students can join classes through QR codes and share links.
 
 ---
 
@@ -44,7 +43,7 @@ SmartClass is a web-based attendance management system built with **Python** and
 ### 🧑‍🏫 Teacher Features
 - **Manage subjects**: create subjects (code, name, section) and delete them (cascades to enrollments and attendance logs).
 - **Take attendance by face**: upload or capture multiple classroom photos, then analyze them in one batch.
-- **Take attendance by voice**: record classroom audio and identify each speaker.
+- **Take attendance by voice**: the legacy local profile can record classroom audio and identify speakers. Voice inference is not available in the current Railway profile.
 - **Review before saving**: a report dialog shows present/absent counts and attendance percentage before anything is written to the database.
 - **Share a class**: every subject has a join code, a shareable link and a colour-themed **QR code**.
 - **Attendance records**: session-wise cards with attendance percentage, summary tiles (sessions, total logs, present entries, average attendance), and a per-session drill-down.
@@ -54,7 +53,7 @@ SmartClass is a web-based attendance management system built with **Python** and
 ### 🧑‍🎓 Student Features
 - **FaceID login** with heuristic liveness screening, or **Student ID + PIN** login.
 - **Non-biometric fallback:** a student never has to use face or voice — Student ID + PIN login and teacher manual marking work with no penalty and no difference in the attendance record (GDPR Art. 9 / AEPD guidance; see [Privacy](#-privacy--legal-dpdp--gdpr)).
-- **Self-registration** on first face scan: name, 4–6 character PIN, and an optional voice sample. Registration shows a plain-language privacy notice, records consent (DPDP Act Sec. 6), and registers under-18s as PIN-only until a parent/guardian gives verifiable consent in person to the teacher (Sec. 9(1)).
+- **Self-registration** on first face scan: name and 4–6 character PIN, with an optional voice sample in the local legacy profile. Registration shows a plain-language privacy notice, records consent, and applies an under-18 parent/guardian consent gate.
 - **My data & privacy:** every student can see what data is held about them (Sec. 11), withdraw biometric consent (Sec. 6(4)), and self-service **"Delete My Biometric Data"** (Sec. 12(2)) — a real delete of face/voice templates, not a flag.
 - **Auto-enrol** by opening a join link (`?join-code=XXXX`) or scanning the teacher's QR code, or enter a subject code manually.
 - View enrolled subjects, total classes, and a timestamped **attended / absent history** for each subject.
@@ -67,7 +66,7 @@ SmartClass is a web-based attendance management system built with **Python** and
   - Matching uses a strict Euclidean threshold (default `0.38`) and is **scoped to students enrolled in the selected subject**, which avoids false matches against students from other classes.
   - Gallery embeddings are cached for 5 minutes and refreshed when a profile is registered or updated.
 - **Heuristic liveness screening** on face login and extra-scan enrolment. It looks for weak signals — screen glare and over-exposed regions, and Moiré patterns from digital screens (FFT frequency-energy analysis) — and may flag some of them. **It does not reliably block printed photos or video replays**, and a pass is not proof of a live person. See [Honest Threat Model & Limitations](#-honest-threat-model--limitations).
-- **Voice recognition** with `resemblyzer` (256-D speaker embeddings) and `librosa`. Classroom audio is split into speech segments and each is matched by cosine similarity (default threshold `0.65`) against enrolled students' voice prints.
+- **Legacy voice recognition** uses `resemblyzer` (256-D speaker embeddings) and `librosa`. Classroom audio is split into speech segments and matched by cosine similarity (default threshold `0.65`). This local path is not available in the Railway profile. The separate worker voice pipeline is also not deployed or evaluated.
 
 ### 🔗 Join Links & QR Codes
 - Deep-link support: opening the app with `?join-code=<code>` switches to the student flow and shows the **auto-enrol dialog** once the student is logged in.
@@ -82,7 +81,7 @@ SmartClass is a web-based attendance management system built with **Python** and
 ### 🛡️ Reliability & Compatibility
 - Supabase calls are wrapped in an **exponential-backoff retry** decorator for transient network errors.
 - Built-in `pkg_resources` shim so the app still runs on newer Python versions where `pkg_resources` is no longer bundled (needed by `face_recognition_models`).
-- **Dependencies are locked** (`requirements-ui.lock` for the UI image, `worker/requirements.lock` for the worker) — generated with `uv pip compile --python-version 3.11`; regenerate with the same command. Unused packages were removed: no code imports `scikit-learn` or `webrtcvad` (scikit-learn remains only as a transitive dependency of SpeechBrain/pyannote in the worker image). Real runtime dependencies are listed explicitly: `scipy`, `httpx`, `httpx2`, `onnxruntime`, `argon2-cffi`.
+- **Resolved dependency lock files are available** (`requirements-ui.lock` and `worker/requirements.lock`), generated with `uv pip compile --python-version 3.11`. The Docker images currently install from their direct requirement manifests; use the lock files in container builds for fully repeatable installs. `onnxruntime` belongs to the optional worker profile, not the current Railway API image.
 - **Streamlit XSRF and CORS protection stay on** (`.streamlit/config.toml`); the dev container no longer disables them (audit 44).
 - **CI** (`.github/workflows/ci.yml`): ruff, mypy (advisory), bandit, pip-audit, pytest on Python 3.11.
 
@@ -96,7 +95,7 @@ SmartClass is a web-based attendance management system built with **Python** and
 | Web framework | [Streamlit](https://streamlit.io/) + [FastAPI](https://fastapi.tiangolo.com/) |
 | Database / Backend | [Supabase](https://supabase.com/) (Postgres + pgvector + Auth + RLS) |
 | Face recognition | `dlib-bin` HOG + 68-point landmarks + ResNet descriptors (128-D), matching the existing student templates; the ONNX worker path awaits 512-D enrollment support |
-| Voice recognition | Phase 2 worker: ECAPA-TDNN (`speechbrain`), pyannote diarization, AASIST; legacy `resemblyzer` path kept for local dev |
+| Voice recognition | Legacy local `resemblyzer` flow and optional worker stack (`speechbrain`, `pyannote.audio`, ONNX/AASIST); neither is in the current Railway profile |
 | Data / numerics | `numpy`, `pandas`, `scipy` |
 | Authentication | Google-first via Supabase Auth (`st.login` OIDC bridge); PINs/passwords hashed with Argon2id (`argon2-cffi`, OWASP) — legacy bcrypt hashes are transparently re-hashed on login |
 | QR code generation | `segno` |
@@ -109,27 +108,26 @@ SmartClass is a web-based attendance management system built with **Python** and
 ```mermaid
 flowchart LR
     Student["Student / Teacher<br/>(browser)"] --> UI["Streamlit UI<br/>Dockerfile.ui"]
-    UI -->|Bearer JWT + internal token| API["FastAPI data API + ML worker<br/>Dockerfile.worker"]
-    API -->|user JWT; RLS enforced| SB["Supabase Postgres<br/>students / subjects / attendance"]
-    API -->|worker-only service role| SB
-    SB <-->|pgvector embeddings| VEC["face_embeddings<br/>voice_embeddings"]
-    API -->|FOR UPDATE SKIP LOCKED| JOBS["inference_jobs"]
-    API -.->|raw media kept in memory<br/>and deleted after inference| API
+    UI -->|Bearer JWT + internal token| API["Private FastAPI data API<br/>Dockerfile.api"]
+    API -->|user JWT; RLS enforced| SB["Supabase Auth + Postgres<br/>students / subjects / attendance"]
+    UI -->|current 128-D face flow| FACE["dlib face recognition"]
+    API -.->|separate; not in current Railway profile| WORKER["Optional ONNX face/voice worker<br/>Dockerfile.worker"]
 ```
 
-- **UI image** (`Dockerfile.ui`, `requirements-ui.txt` → `requirements-ui.lock`): Streamlit + Supabase client + Argon2id + dlib face recognition. It sends authenticated data requests and ML jobs to the FastAPI service. The current face flow stores 128-D templates in `students.face_embedding`; the ONNX worker requires 512-D templates and is not used for face attendance yet.
-- **FastAPI image** (`Dockerfile.worker`, `worker/requirements.txt` → `worker/requirements.lock`): authenticated REST data routes under `/api/v1`, plus the ONNX ML worker and `/healthz` + `/readyz`. Database requests carry the signed-in user's JWT so Supabase RLS remains active; the service-role key is reserved for worker-side operations. Started by `docker-compose.yml` alongside the UI.
-- **Database:** Supabase Postgres with pgvector (migration 004), RLS policies (migrations 001/003/004/005), append-only `audit_log`, and `consent_records` / `parental_consents` (migration 005).
-- **Raw media:** photos/audio are held in memory only (UI session state / worker payload cache) and deleted immediately after inference. They are never written to disk or object storage. See `docs/privacy/dpia.md`.
+- **Railway web image** (`Dockerfile.ui`, `requirements-ui.txt`): public Streamlit UI, dlib face enrollment and matching, and the UI-to-API client.
+- **Railway API image** (`Dockerfile.api`, `requirements-api.txt`): private authenticated REST routes under `/api/v1`; health check at `/healthz`. User JWTs are forwarded so Supabase RLS remains active. The service-role key is held by this API service only.
+- **Optional worker image** (`Dockerfile.worker`, `worker/requirements.txt`): separate ONNX face and voice inference code with `/jobs`, `/readyz`, and model verification endpoints. It is not deployed in the current Railway profile and requires model artifacts described in [worker/README.md](worker/README.md).
+- **Database:** Supabase Auth and PostgreSQL with RLS and pgvector support. The repository contains migrations 001–013; check the live project migration status before relying on a feature.
+- **Raw media:** project documentation describes in-memory handling and deletion after inference. Review each active path and its deployed configuration when assessing retention. See `docs/privacy/dpia.md`.
 
 ---
 
 ## ⚙️ How It Works
 
-1. **Registration**: a student reads the plain-language privacy notice, gives consent, and (if 18+) scans their face (passing the heuristic liveness screening — see [limitations](#-honest-threat-model--limitations)) and optionally records a voice sample. The active face flow stores a 128-D dlib template in `students.face_embedding`; the ONNX worker's 512-D face gallery is not currently populated by enrollment. Under-18s register PIN-only until a parent/guardian consents in person to the teacher.
+1. **Registration**: a student reads the privacy notice, gives consent, and (if 18+) enrolls a face template through the dlib flow. The local legacy profile can also capture a voice sample; the Railway profile does not include voice inference. The current face flow stores a 128-D dlib template in `students.face_embedding`; the optional worker's 512-D gallery is not populated by this enrollment flow.
 2. **Class creation**: a teacher creates a subject and gets a join code, link and QR code.
 3. **Enrolment**: students enter the code, open the link or scan the QR code; the `auto_enroll` dialog confirms and enrols them.
-4. **Attendance**: the teacher adds classroom photos (face scan) or records audio (voice scan). The system detects faces/speakers, matches them against **only the students enrolled in that subject**, and builds a report. Students can also be marked by PIN login or manually — no biometrics required.
+4. **Attendance**: the teacher adds classroom photos for the dlib face scan. The legacy local profile also supports voice attendance; the Railway deployment does not. Face matches are scoped to the subject roster. Students can also use PIN login and teachers can make manual corrections.
 5. **Confirmation**: the teacher reviews the report and saves it. Each session is stored as one `attendance_logs` row per enrolled student, sharing a timestamp.
 6. **Reports**: teachers see per-session breakdowns and can correct entries; students see their attended and absent sessions per subject. Absences for sessions held before a student enrolled are computed at view time rather than stored.
 
@@ -142,9 +140,10 @@ Smart_Attendance/
 ├── .devcontainer/            # Dev container / Codespaces configuration
 ├── .github/workflows/ci.yml  # CI: ruff, mypy, bandit, pip-audit, pytest
 ├── .streamlit/               # config.toml (XSRF/CORS on), secrets.toml.example
+├── docs/deployment/          # Railway service and environment configuration
 ├── docs/privacy/             # privacy-notice.md, dpia.md, cancelable-templates.md
 ├── img/                      # header.png, NKA.png, student.png, teacher.png
-├── migrations/               # 001-012 (012: UUID primary-key defaults)
+├── migrations/               # 001-013 (013: teacher attendance totals)
 ├── scripts/                  # evaluate_biometrics.py, pin_hash_helper.py
 ├── src/
 │   ├── database/
@@ -161,7 +160,8 @@ Smart_Attendance/
 ├── worker/                   # FastAPI ML worker (ONNX face/voice + PAD)
 ├── app.py                    # Application entry point and routing
 ├── docker-compose.yml        # UI + worker (healthchecks on /healthz)
-├── Dockerfile.ui / Dockerfile.worker
+├── Dockerfile.ui / Dockerfile.api / Dockerfile.worker
+├── requirements-api.txt      # Lightweight Railway data API dependencies
 ├── requirements-ui.txt / requirements-ui.lock   # UI deps (locked, Python 3.11)
 ├── worker/requirements.txt / worker/requirements.lock
 ├── requirements.txt          # Legacy local-dev deps (dlib/resemblyzer)
@@ -224,11 +224,11 @@ DATA_API_URL = "http://127.0.0.1:8000"  # not localhost: Windows tries IPv6 firs
 API_INTERNAL_TOKEN = "THE_SAME_LONG_RANDOM_VALUE_AS_IN_DOT_ENV"
 ```
 
-The `[auth]` section must expose both `id` and `access` tokens for the Google-to-Supabase session bridge. The internal token authenticates the server-side UI adapter; it is not a Supabase credential. `DATA_API_URL` points to the FastAPI service (Compose sets it to `http://worker:8000`).
+The `[auth]` section exposes both `id` and `access` tokens for the Google-to-Supabase session bridge. The internal token authenticates the server-side UI adapter; it is not a Supabase credential. `DATA_API_URL` points to the FastAPI data API. Docker Compose uses `http://worker:8000`; Railway uses the private API service domain.
 
-> ⚠️ `SUPABASE_KEY` is the **anon key only**. The service_role key bypasses Row Level Security and must NEVER be placed here or anywhere in the Streamlit app — it lives in the FastAPI worker environment only (see `.env.example`). Never commit your secrets: `.streamlit/secrets.toml` and `.env` are gitignored; only the `.example` files are checked in.
+> ⚠️ `SUPABASE_KEY` is the **anon key only**. The service-role key bypasses Row Level Security and must never be placed in Streamlit secrets; it belongs in the private API service environment. Never commit secrets: `.streamlit/secrets.toml` and `.env` are gitignored; only example files are checked in.
 
-If `APP_URL` is not set, share links default to `https://attend-dev.streamlit.app`.
+For local runs, share links default to `https://attend-dev.streamlit.app` when `APP_URL` is unset. The Railway startup script derives `APP_URL` from the assigned public domain.
 
 For local Docker runs, copy `.env.example` to `.env` and use the same random `API_INTERNAL_TOKEN` in both files. Worker credentials in `.env` go only to the worker; Compose passes only the internal token and API URL to the UI.
 
@@ -236,22 +236,24 @@ For local Docker runs, copy `.env.example` to `.env` and use the same random `AP
 
 ## 🚢 Deployment
 
-> **Status: not deployed.** The deployment decision (Streamlit Community Cloud vs a container for the UI; Cloud Run vs Render for the worker) still needs Naman. Nothing below has been run against a hosted environment yet.
+> **Status: deployed on Railway.** The public Streamlit app is [web-production-6480154d.up.railway.app](https://web-production-6480154d.up.railway.app/). The deployment has a public `web` service and a private `api` service. It uses the existing Supabase project.
 
-1. **Database:** create a Supabase project, enable the `vector` extension, and run the migrations **in order** from the Supabase SQL Editor — `migrations/001_phase0_core.sql`, `002_phase0_pin_enforcement.sql` (only after every student has a PIN hash), `003_fix_rls_recursion.sql`, `004_phase1_pgvector.sql`, `005_phase3_privacy.sql`, `006_backfill_legacy_enrollment_dates.sql`, `007_student_self_enrollment.sql`, `008_teacher_mfa.sql`, `009_login_attempts_owner_rls.sql`, `010_restrict_anonymous_enrollment_rpcs.sql`, `011_teacher_session_details.sql`, then `012_uuid_primary_key_defaults.sql`. Migration 006 restores historical attendance counts; 007 adds ownership-checked roster and profile RPCs; 008 requires AAL2 for teacher data; 009 scopes rate-limit rows to the signed-in Supabase user; 010 removes anonymous access to enrollment RPCs; 011 returns only names and USNs for a teacher's session; and 012 restores database-generated UUID defaults for student, teacher, and subject IDs. Back up (`pg_dump`) before each run. Never run migrations from the app.
-2. **Auth:** create a Google Cloud OAuth client with redirect `https://<your-project>.supabase.co/auth/v1/callback`, enable the Google provider in Supabase Auth, and set `expose_tokens = ["id", "access"]` in Streamlit's `[auth]` section. For this Streamlit ID-token bridge, enable **Skip nonce check** under Supabase **Authentication > Providers > Google**: Streamlit validates its OIDC nonce, while Supabase expects a hashed nonce that Streamlit does not send. This disables Supabase's second nonce check. The app exchanges those Google tokens for a Supabase session and sets each new student's `auth_user_id`; existing profiles still need their `auth_user_id` linked (without it, RLS returns zero rows by design).
-3. **FastAPI service:** bake the model weights into the worker image (`worker/models/` — the build fails if any weight is missing), set `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_ANON_KEY`, `API_INTERNAL_TOKEN`, `HF_TOKEN` and `DATABASE_URL` in the worker environment, and deploy the service. Check `GET /readyz` returns 200. The service validates Supabase access tokens and uses the caller's JWT for RLS-protected data requests.
-4. **UI:** deploy the Streamlit app with `SUPABASE_URL` + `SUPABASE_KEY` (anon) and `API_INTERNAL_TOKEN` in Streamlit secrets; set `DATA_API_URL` and `ML_WORKER_URL` to the FastAPI service. Keep XSRF/CORS protection on (`.streamlit/config.toml`).
-5. **Privacy before real data:** fill in the real grievance-officer contact (currently a placeholder), backfill dates of birth for the under-18 gate, and have the privacy notice + DPIA (`docs/privacy/`) reviewed by a qualified data-protection lawyer.
-6. **Evaluate:** run `scripts/evaluate_biometrics.py` on a labelled classroom set and calibrate thresholds before trusting PAD or matching in production (see [limitations](#-honest-threat-model--limitations)).
+- **Web service:** `Dockerfile.ui`; Streamlit UI and the dlib face flow; health check at `/_stcore/health`.
+- **Data API:** `Dockerfile.api`; authenticated FastAPI routes under `/api/v1`; private Railway networking; health check at `/healthz`.
+- **Google sign-in:** Streamlit OIDC is configured through Railway variables. The Google OAuth client needs both the Railway callback `https://web-production-6480154d.up.railway.app/oauth2callback` and the Supabase callback `https://<project-ref>.supabase.co/auth/v1/callback` in its authorized redirect URIs.
+- **Not in this deployment:** the ONNX face/voice worker and voice attendance. The web service currently uses dlib 128-D face templates. The worker requires external model artifacts and a separate deployment.
 
-Local Docker equivalent: `docker compose up --build` (UI on :8501, worker on :8000, healthchecks on `/healthz`).
+See [docs/deployment/railway.md](docs/deployment/railway.md) for the service split and variable names. Keep all secret values in Railway's Variables view; do not copy them into Git.
+
+Before using the service with real student data, confirm the Supabase project has the required migrations applied, complete the privacy contact and legacy date-of-birth follow-ups noted in `docs/privacy/`, and review biometric limitations below. Do not run migrations from the app.
+
+For the full local UI + worker stack, use `docker compose up --build` (UI on :8501, worker on :8000). That Compose profile is different from Railway and needs the worker model files listed in [worker/README.md](worker/README.md).
 
 ---
 
 ## 🗄️ Database Schema
 
-Apply the migrations in `migrations/` (001–012) — the table below is a summary, not the DDL. Key tables:
+Apply the migrations in `migrations/` (001–013) — the table below is a summary, not the DDL. Key tables:
 
 | Table | Columns |
 |---|---|
@@ -274,17 +276,15 @@ Notes:
 
 ## ▶️ Running the App
 
-For the UI, REST API and ML worker together, copy `.env.example` and
-`.streamlit/secrets.toml.example`, fill in credentials, then run:
+For the local UI, REST API and optional ML worker together, copy `.env.example` and
+`.streamlit/secrets.toml.example`, fill in local credentials, and provision worker model files as described in `worker/README.md`. Then run:
 
 ```bash
 docker compose up --build
 ```
 
-The app opens at **http://localhost:8501**; the FastAPI docs are at
-**http://localhost:8000/docs**. The worker image needs the model files
-listed in [worker/README.md](worker/README.md). To run only the legacy
-native Streamlit path, unset `DATA_API_URL` before `streamlit run app.py`.
+The app opens at **http://localhost:8501**; the full worker's FastAPI docs are at
+**http://localhost:8000/docs**. The Railway API profile is lighter and does not include the worker inference routes. To run only the legacy native Streamlit path, unset `DATA_API_URL` before `streamlit run app.py`.
 
 ---
 
@@ -306,7 +306,7 @@ native Streamlit path, unset `DATA_API_URL` before `streamlit run app.py`.
 
 ### Join Link Format
 ```
-https://attend-dev.streamlit.app/?join-code=<CLASS_CODE>
+https://web-production-6480154d.up.railway.app/?join-code=<CLASS_CODE>
 ```
 
 ---
@@ -370,11 +370,11 @@ This section states plainly what the system does **not** protect against yet. Do
 
 ### What is fixed (Phases 0–1, verified)
 - **PINs are hashed with Argon2id** (OWASP Password Storage Cheat Sheet); legacy bcrypt hashes are transparently re-hashed on the next successful login. PIN login has sliding-window rate limiting + exponential lockout, and fails closed on PIN-less accounts.
-- **Row Level Security is enabled** (migrations 001/003/004/005): students see only their own rows, teachers only their own subjects and that attendance; anon reads return nothing. Verified live after migration 003 (anon reads return `200 []`, no 42P17 recursion errors). The `service_role` key lives in the worker environment only, never in Streamlit code.
+- **Row Level Security is implemented** in the migration set: student and teacher reads are scoped to the signed-in user, and the API forwards that user's JWT to Postgres. The service-role key is restricted to the private API environment and must never be placed in Streamlit code. Confirm the live database has the required migrations applied.
 - **1:1-only face login:** student face login verifies against the claimed student's template only.
-- **Google-first login** is wired in code (Supabase Auth JWT drives RLS); the Streamlit OIDC provider setup itself is still pending.
+- **Google OIDC sign-in** is configured for the Railway web service; the Streamlit session supplies the Supabase JWT used for RLS-protected API requests.
 
-### What Phase 2 will do about it
+### Remaining biometric work
 - **Real presentation-attack detection (PAD):** deploy and evaluate MiniFASNet / CDCN (https://arxiv.org/abs/2106.14948) per ISO/IEC 30107-3 (APCER/BPCER), replacing the heuristic checks.
 - **Calibrated matching:** measure FMR/FNMR curves and set the operating threshold per ISO/IEC 19795-1 instead of the ad-hoc 0.38.
 - **Template protection:** evaluate encrypted / cancellable template storage before any production deployment holding real student biometrics.
@@ -382,22 +382,22 @@ This section states plainly what the system does **not** protect against yet. Do
 ### Safe operation until then
 Use this system for low-stakes classroom attendance with a teacher present, keep the teacher's review-before-saving step enabled, and correct entries from **Attendance Records** when the AI is wrong. Do not use face-only login as the sole gate for anything high-stakes (exams, payments, access control).
 
-### What Phase 2 built (code complete, NOT deployed or evaluated yet)
-- **Separate ML worker** (`worker/`, `Dockerfile.worker`, `docker-compose.yml`): FastAPI service with `POST /jobs`, `GET /jobs/{id}`, `GET /healthz`, `GET /readyz`; Postgres `FOR UPDATE SKIP LOCKED` queue (`inference_jobs`); light UI image (`Dockerfile.ui`, `requirements-ui.txt`) with no torch/dlib/onnxruntime/pyannote. The UI submits photo/audio jobs and polls from an `@st.fragment`, falling back to the legacy in-process pipeline when the worker is unreachable.
+### Optional ML worker code (not in current Railway profile)
+- **Separate ML worker** (`worker/`, `Dockerfile.worker`, `docker-compose.yml`): FastAPI service with `POST /jobs`, `GET /jobs/{id}`, `GET /healthz`, and `GET /readyz`; PostgreSQL `FOR UPDATE SKIP LOCKED` queue (`inference_jobs`). The Railway data API uses `Dockerfile.api` and does not expose ML job endpoints.
 - **ONNX face pipeline** (`worker/face_onnx.py`): SCRFD detection + 5-point alignment, overlapping tiled inference + NMS for back-row faces, ArcFace/AdaFace batched embeddings, AdaFace/MagFace feature-norm quality gate, Hungarian one-to-one matching + second-best margin test. The legacy dlib path is kept behind the explicit `FACE_BACKEND=dlib` flag; the ONNX path is the default and fails loudly when weights are missing.
 - **Face PAD** (`worker/pad.py`): MiniFASNet/CDCN passive PAD plus a randomised blink/head-turn active challenge. The heuristic liveness is removed as a gate; if the PAD model is unavailable the check **rejects** (fail closed).
 - **Voice** (`worker/voice_onnx.py`): ECAPA-TDNN + pyannote diarization + AASIST anti-spoofing + server-issued random challenge phrase. No speech-recognition check of the phrase (needs Naman's approval first).
 - **Evaluation** (`scripts/evaluate_biometrics.py`): ISO/IEC 19795-1 (ROC/DET, FMR/FNMR, EER, FPIR/FNIR, FTE/FTA) and ISO/IEC 30107-3 (APCER/BPCER/IAPMR) from a labelled dataset — **no labelled classroom set exists yet, so no thresholds have been calibrated and no metrics have been measured**. All worker thresholds are uncalibrated starting points.
-- **Load test** (`tests/load/locustfile.py`): 50 concurrent users (logins, attendance lookups, group-photo jobs) with p50/p95/p99 + error rate. **No benchmark has been run** — there is no deployed system and no model weights yet.
+- **Load test** (`tests/load/locustfile.py`): scenarios for logins, attendance lookups, and group-photo jobs, with p50/p95/p99 and error-rate reporting. **No benchmark has been run**; the ML worker is not deployed and model weights are absent.
 
-**What is still NOT true:** no model weights are bundled (they must be baked into the worker image — see `worker/README.md`); `HF_TOKEN` and the `service_role` key are not configured; migration 004 has not been run live; the Streamlit OIDC provider setup is not done. Until those land and the evaluation script runs on real classroom data, the limitations above still apply.
+**Worker deployment prerequisites:** model weights are not bundled and must be supplied to the worker image; Hugging Face access may be required for its model caches; the worker is not part of the current Railway profile. The status of database migrations must be checked in the connected Supabase project. Until the worker is deployed and evaluated on consented classroom data, the biometric limitations above still apply.
 
-### What Phase 3 built (code complete, NOT deployed or evaluated yet)
+### Privacy and engineering controls in the repository
 - **Privacy, DPDP Act 2023 + GDPR Art. 9** (see [Privacy](#-privacy--legal-dpdp--gdpr) and `docs/privacy/`): plain-language notice (Sec. 5), versioned consent records with withdrawal (Sec. 6(1), 6(4)), verifiable parental consent for under-18s with a fail-closed gate (Sec. 9(1)), breach logging (Sec. 8(5)–(6)), erasure on withdrawal/purpose end (Sec. 8(7)), access summary (Sec. 11), correction + "Delete My Biometric Data" self-service (Sec. 12), grievance contact — **currently a placeholder, must be filled in before deployment** (Sec. 8(9), 8(10) / Sec. 13).
 - **Non-biometric fallback:** PIN login + teacher manual marking, stated in the UI as working with no penalty, so biometric consent is genuinely free.
 - **Template-access audit logging:** every template read/match is written to `audit_log` (UI `match_faces`, worker gallery load + match) with identifiers + counts only — never vectors, photos or audio.
 - **Engineering:** locked dependencies (`requirements-ui.lock`, `worker/requirements.lock`, Python 3.11), GitHub Actions CI (ruff, mypy, bandit, pip-audit, pytest), MIT `LICENSE`, `.streamlit/secrets.toml.example` + `.env.example` (placeholders only), XSRF/CORS protection on (dev container fixed, audit 44), confirmation dialog for unenrol, transactional subject delete (`delete_subject_tx`, migration 005).
-- **Still NOT done:** migration 005 has not been run live; the grievance officer is a placeholder; dates of birth are missing for the 8 legacy students, so the under-18 gate cannot evaluate them on re-enrolment (DOB backfill open); templates are still plain vectors (no app-level encryption, no cancelable templates — see `docs/privacy/cancelable-templates.md`); PAD/anti-spoofing is still unevaluated.
+- **Operational follow-up:** verify migrations in the live Supabase project; replace the grievance contact placeholder; complete the legacy date-of-birth backfill used by the under-18 gate; and review retention and deletion operations. Templates remain plain vectors without app-level encryption or cancelable-template rotation, and worker PAD/anti-spoofing remains unevaluated.
 
 ---
 
