@@ -6,7 +6,7 @@
 
 🚀 **Live App:** [https://web-production-6480154d.up.railway.app/](https://web-production-6480154d.up.railway.app/)
 
-SmartClass is a classroom attendance system built with **Python**, **Streamlit**, **FastAPI**, and **Supabase**. The live Railway profile has a public web app, a private authenticated data API, and the dlib face-recognition flow. Legacy voice inference and the newer ONNX face/voice worker are present in the repository but are not part of the live Railway profile. Face login uses heuristic liveness checks that do not reliably stop printed photos or video replays; see [Honest Threat Model & Limitations](#-honest-threat-model--limitations). Students can join classes through QR codes and share links.
+SmartClass is a classroom attendance system built with **Python**, **Streamlit**, **FastAPI**, and **Supabase**. The live Railway profile has a public web app, a private authenticated data API, and the dlib face-recognition flow. Legacy voice inference and the newer ONNX face/voice worker are present in the repository but are not part of the live Railway profile. Face login uses heuristic liveness checks that do not reliably stop printed photos or video replays; see [Honest Threat Model & Limitations](#honest-threat-model--limitations). Students can join classes through QR codes and share links.
 
 ---
 
@@ -26,7 +26,7 @@ SmartClass is a classroom attendance system built with **Python**, **Streamlit**
 12. [Privacy & Legal (DPDP / GDPR)](#-privacy--legal-dpdp--gdpr)
 13. [Dev Container / Codespaces](#-dev-container--codespaces)
 14. [Troubleshooting](#-troubleshooting)
-15. [Honest Threat Model & Limitations](#-honest-threat-model--limitations)
+15. [Honest Threat Model & Limitations](#honest-threat-model--limitations)
 16. [Future Improvements](#-future-improvements)
 17. [Contributing](#-contributing)
 18. [License](#-license)
@@ -65,7 +65,7 @@ SmartClass is a classroom attendance system built with **Python**, **Streamlit**
   - Classroom photos add **micro-tilt passes (±15°)** to catch tilted heads, with duplicate suppression by descriptor distance.
   - Matching uses a strict Euclidean threshold (default `0.38`) and is **scoped to students enrolled in the selected subject**, which avoids false matches against students from other classes.
   - Gallery embeddings are cached for 5 minutes and refreshed when a profile is registered or updated.
-- **Heuristic liveness screening** on face login and extra-scan enrolment. It looks for weak signals — screen glare and over-exposed regions, and Moiré patterns from digital screens (FFT frequency-energy analysis) — and may flag some of them. **It does not reliably block printed photos or video replays**, and a pass is not proof of a live person. See [Honest Threat Model & Limitations](#-honest-threat-model--limitations).
+- **Heuristic liveness screening** on face login and extra-scan enrolment. It looks for weak signals — screen glare and over-exposed regions, and Moiré patterns from digital screens (FFT frequency-energy analysis) — and may flag some of them. **It does not reliably block printed photos or video replays**, and a pass is not proof of a live person. See [Honest Threat Model & Limitations](#honest-threat-model--limitations).
 - **Legacy voice recognition** uses `resemblyzer` (256-D speaker embeddings) and `librosa`. Classroom audio is split into speech segments and matched by cosine similarity (default threshold `0.65`). This local path is not available in the Railway profile. The separate worker voice pipeline is also not deployed or evaluated.
 
 ### 🔗 Join Links & QR Codes
