@@ -11,6 +11,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+# The pinned face model dependency is installed from a Git repository.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+
 # requirements-ui.txt includes the dlib face backend and its model
 # package so face registration, login, and classroom attendance all use
 # the same 128-D templates.
