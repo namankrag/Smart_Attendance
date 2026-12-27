@@ -14,14 +14,14 @@ SmartClass is a classroom attendance system built with **Python**, **Streamlit**
 
 1. [Features](#-features)
 2. [Tech Stack](#-tech-stack)
-3. [How It Works](#-how-it-works)
-4. [Architecture](#-architecture)
+3. [Architecture](#architecture)
+4. [How It Works](#how-it-works)
 5. [Project Structure](#-project-structure)
 6. [Installation & Setup](#-installation--setup)
 7. [Configuration](#-configuration)
 8. [Deployment](#-deployment)
-9. [Database Schema](#-database-schema)
-10. [Running the App](#-running-the-app)
+9. [Database Schema](#database-schema)
+10. [Running the App](#running-the-app)
 11. [Usage Guide](#-usage-guide)
 12. [Privacy & Legal (DPDP / GDPR)](#-privacy--legal-dpdp--gdpr)
 13. [Dev Container / Codespaces](#-dev-container--codespaces)
@@ -103,7 +103,7 @@ SmartClass is a classroom attendance system built with **Python**, **Streamlit**
 
 ---
 
-## 🏗️ Architecture
+## 🏗️ Architecture <a id="architecture"></a>
 
 ```mermaid
 flowchart LR
@@ -122,7 +122,7 @@ flowchart LR
 
 ---
 
-## ⚙️ How It Works
+## ⚙️ How It Works <a id="how-it-works"></a>
 
 1. **Registration**: a student reads the privacy notice, gives consent, and (if 18+) enrolls a face template through the dlib flow. The local legacy profile can also capture a voice sample; the Railway profile does not include voice inference. The current face flow stores a 128-D dlib template in `students.face_embedding`; the optional worker's 512-D gallery is not populated by this enrollment flow.
 2. **Class creation**: a teacher creates a subject and gets a join code, link and QR code.
@@ -251,7 +251,7 @@ For the full local UI + worker stack, use `docker compose up --build` (UI on :85
 
 ---
 
-## 🗄️ Database Schema
+## 🗄️ Database Schema <a id="database-schema"></a>
 
 Apply the migrations in `migrations/` (001–013) — the table below is a summary, not the DDL. Key tables:
 
@@ -274,7 +274,7 @@ Notes:
 
 ---
 
-## ▶️ Running the App
+## ▶️ Running the App <a id="running-the-app"></a>
 
 For the local UI, REST API and optional ML worker together, copy `.env.example` and
 `.streamlit/secrets.toml.example`, fill in local credentials, and provision worker model files as described in `worker/README.md`. Then run:
