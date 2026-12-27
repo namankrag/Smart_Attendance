@@ -1,0 +1,15 @@
+.git
+.venv/
+.attend/
+attend/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.env
+.env.*
+.streamlit/secrets.toml
+worker/models/
+tests/
+docs/
+

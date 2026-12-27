@@ -1,0 +1,24 @@
+# SmartClass authenticated data API for Railway.
+# It serves worker/rest_api.py without loading the optional ONNX/voice stack.
+FROM python:3.11-slim AS api
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PORT=8000
+
+WORKDIR /app
+
+COPY requirements-api.txt ./requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY src ./src
+COPY worker/__init__.py worker/config.py worker/rest_api.py worker/api_app.py ./worker/
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD python -c "import os, urllib.request; urllib.request.urlopen('http://localhost:%s/healthz' % os.getenv('PORT', '8000'), timeout=4)"
+
+CMD ["sh", "-c", "exec uvicorn worker.api_app:create_app --factory --host 0.0.0.0 --port ${PORT:-8000}"]
+

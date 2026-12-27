@@ -1,0 +1,7 @@
+# Lightweight Railway data API. ML inference stays in the separate worker.
+fastapi>=0.110,<1
+uvicorn[standard]>=0.29,<1
+supabase>=2.0,<3
+argon2-cffi>=23.1,<24
+bcrypt>=4,<5
+

@@ -1,0 +1,45 @@
+# Railway deployment
+
+This profile runs two private/public services from the repository:
+
+- `web` runs the Streamlit UI from `Dockerfile.ui` and receives the public Railway domain.
+- `api` runs the authenticated Supabase data routes from `Dockerfile.api` on the private network.
+
+The API image omits the optional ONNX and voice inference stack. The UI keeps the existing dlib face pipeline. Voice inference is not available in this deployment profile; the full worker still needs the missing `minifasnet.onnx` and `aasist.onnx` files and its Hugging Face model access.
+
+## Create services
+
+Create a Railway project with two empty services named `web` and `api`. Set both service root directories to `/`. Connect each service to the `class` branch after the deployment files are pushed, or deploy the current local worktree with `railway up` after linking the CLI to the project.
+
+For `web`, set `RAILWAY_DOCKERFILE_PATH=Dockerfile.ui`, add a public Railway domain, and use `/_stcore/health` as its healthcheck path.
+
+For `api`, set `RAILWAY_DOCKERFILE_PATH=Dockerfile.api`, set `PORT=8000`, leave public networking disabled, and use `/healthz` as its healthcheck path. The UI reaches it through Railway private networking.
+
+## Required service variables
+
+Set each value in Railway's Variables view. Keep secret values out of Git and deployment files.
+
+| Service | Variable | Value |
+|---|---|---|
+| `web` | `SUPABASE_URL` | Existing Supabase project URL |
+| `web` | `SUPABASE_KEY` | Supabase anon/publishable key |
+| `web` | `DATA_API_URL` | `http://${{api.RAILWAY_PRIVATE_DOMAIN}}:8000` |
+| `web` | `API_INTERNAL_TOKEN` | Long random token; must match `api` |
+| `web` | `AUTH_CLIENT_ID` | Google OAuth client ID |
+| `web` | `AUTH_CLIENT_SECRET` | Google OAuth client secret |
+| `web` | `AUTH_COOKIE_SECRET` | Unique long random value for this deployment |
+| `api` | `SUPABASE_URL` | Same Supabase project URL |
+| `api` | `SUPABASE_ANON_KEY` | Same Supabase anon/publishable key |
+| `api` | `SUPABASE_SERVICE_ROLE_KEY` | Supabase service-role key; API service only |
+| `api` | `API_INTERNAL_TOKEN` | Same token used by `web` |
+
+The UI creates `.streamlit/secrets.toml` at container startup from these variables. The file is not included in either build context. `APP_URL` and the Google redirect URI are derived from the Railway public domain; `AUTH_REDIRECT_URI` can override the derived callback.
+
+After Railway assigns the `web` domain, add `https://<web-domain>/oauth2callback` to the Google OAuth client's authorized redirect URIs. Keep the existing Supabase callback configured in Google as well. Google login will fail until this redirect is authorized.
+
+## Deployment limits
+
+The `api` service is deliberately private and supports the app's authenticated data routes. It does not expose ML job endpoints. Railway's current [Free plan](https://railway.com/pricing) includes $5 of monthly usage credit; services stop when credits run out. Do not upgrade to a paid plan without reviewing the expected usage and charges.
+
+The public UI will process Google sign-in, attendance records, and any biometric uploads on Railway while it uses the existing Supabase project. Review that data flow before publishing the public domain.
+
