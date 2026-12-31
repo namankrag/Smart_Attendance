@@ -8,9 +8,9 @@ Security invariants (each enforced below, with a cited source in comments):
 - No ``SELECT *`` anywhere in this module. Every query names its columns,
   so a credential hash (``teachers.password`` / ``students.pin_hash``) is
   only fetched by the one login function that needs it, and is never
-  returned to callers (``teacher_login`` strips ``password`` before
-  returning; ``get_student_for_login`` is the only student fetch that
-  includes ``pin_hash``, and screens must use it instead of
+  returned to callers (``teacher_login_with_rehash`` strips ``password``
+  before returning; ``get_student_for_login`` is the only student fetch
+  that includes ``pin_hash``, and screens must use it instead of
   ``get_all_students`` -- see that function's docstring).
 - Reads are paginated (``limit``/``offset`` + ``.range()``) and capped at
   1000 rows; nothing in this module loads a whole table. Counts come from
@@ -24,8 +24,6 @@ Security invariants (each enforced below, with a cited source in comments):
 - PINs / passwords are hashed with Argon2id via ``src/database/auth.py``
   (OWASP Password Storage Cheat Sheet:
   https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html).
-  ``hash_pass`` / ``check_pass`` below are deprecated wrappers kept only
-  for the old screens; new code must use ``auth.py`` directly.
 - Login throttling lives in ``src/database/rate_limit.py`` (single source
   of truth) and is re-exported here; see its docstring for the OWASP
   Authentication Cheat Sheet policy:
@@ -43,8 +41,7 @@ or column below does not exist, Supabase raises and the error propagates
   method, created_at)``
 - ``attendance_logs(id BIGINT PK, session_id FK, student_id FK, subject_id FK,
   timestamp, is_present)`` with
-  ``UNIQUE (session_id, student_id)`` (required by
-  :func:`create_attendance_upsert`'s ``on_conflict``).
+  ``UNIQUE (session_id, student_id)``.
 - ``login_attempts(identifier, kind, success, attempted_at)`` (rate_limit).
 """
 
@@ -53,8 +50,7 @@ from __future__ import annotations
 import math
 import re
 import secrets
-import warnings
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
 
 from src.database.auth import (
@@ -62,89 +58,61 @@ from src.database.auth import (
     hash_pin,
     verify_credential,
 )
-from src.database.timeutil import parse_iso_timestamp
+from src.database.timeutil import parse_iso_timestamp, to_local
 from src.database.config import (
+    COLLEGE_EMAIL_ERROR,
     check_pin_schema_guard,
     db_retry_read,
     db_retry_write,
+    is_college_email,
     supabase,
 )
 from src.database.rate_limit import (
     check_login_allowed,
-    check_rate_limit,
-    is_locked_out,
     record_login_attempt,
 )
 from src.database.roster import validate_usn
 
 __all__ = [
-    "hash_pass",
-    "check_pass",
-    "check_teacher_exists",
-    "create_teacher",
-    "teacher_login",
+    "request_teacher_account",
     "get_student_for_login",
-    "get_student_by_usn",
     "get_student_by_id",
+    "get_face_templates",
     "get_all_students",
+    "is_face_registered",
     "create_student",
-    "add_student_face_embedding",
-    "cosine_similarity",
     "create_subject",
     "get_teacher_subjects",
     "enroll_student_to_subject",
     "unenroll_student_to_subject",
     "get_student_subjects",
     "get_student_attendance",
-    "create_attendance",
-    "create_attendance_upsert",
-    "create_session",
-    "get_attendance_for_teacher",
+    "save_attendance_session",
     "get_session_details",
     "update_attendance_status",
     "delete_attendance_session",
-    "delete_subject",
     "check_pin_schema_guard",
-    "get_subject_by_join_code",
     "enroll_student_by_join_code",
     "get_subject_join_code",
-    "is_student_enrolled",
     "get_enrolled_students",
-    "get_subject_session_summary",
     "delete_subject_transactional",
     "record_login_attempt",
     "check_login_allowed",
-    "check_rate_limit",
-    "is_locked_out",
     # --- Phase 1 additions -------------------------------------------------
     "update_student_pin_hash",
     "update_teacher_password_hash",
     "teacher_login_with_rehash",
-    "update_voice_embedding",
     "get_subject_by_id",
     "get_attendance_records",
-    "count_attendance_for_teacher",
-    "get_session_counts",
+    "get_teacher_sessions",
     "get_teacher_attendance_totals",
-    "get_attendance_percentage",
     "get_teacher_subject_attendance_roster",
     "iter_attendance_csv",
 ]
 
-# --- Pagination / gallery constants -----------------------------------------
+# --- Pagination constants -----------------------------------------
 MAX_PAGE_SIZE = 1000
 DEFAULT_PAGE_SIZE = 100
-MAX_FACE_EMBEDDINGS = 5
-FACE_EMBEDDING_DIM = 128
-# Provisional: a new face template must be this similar (cosine) to an
-# existing verified template of the same student, otherwise it is rejected
-# as plausibly the wrong person. 0.85 is a *starting* value, NOT a calibrated
-# operating point: it must be calibrated in Phase 2 against the deployed
-# embedding model / camera conditions per ISO/IEC 19795-1 (biometric
-# performance testing) before it is trusted in production, and re-checked
-# whenever the embedding model changes.
-# https://www.iso.org/standard/41424.html
-FACE_SIMILARITY_THRESHOLD = 0.85
 TEACHER_PASSWORD_MIN_LENGTH = 6
 SESSION_METHODS = ("face", "voice", "manual", "pin")
 
@@ -184,60 +152,21 @@ def _require_attendance_log_id(value: Any) -> str | int:
 
 
 # ==========================================
-# Deprecated credential wrappers
-# ==========================================
-
-
-def hash_pass(pwd: str) -> str:
-    """DEPRECATED: use :func:`src.database.auth.hash_password` directly.
-
-    Behaviour change vs the old implementation: the old wrapper stripped
-    the password and used bcrypt (72-byte silent truncation). The new
-    implementation hashes with Argon2id, does not strip, and SHA-256
-    pre-hashes passwords longer than 72 UTF-8 bytes -- see auth.py.
-    """
-    warnings.warn(
-        "hash_pass is deprecated; use src.database.auth.hash_password",
-        DeprecationWarning,
-        stacklevel=2,
-    )
-    return hash_password(pwd)
-
-
-def check_pass(pwd: str, hashed: str) -> bool:
-    """DEPRECATED: use :func:`src.database.auth.verify_credential` directly.
-
-    Returns only the boolean; the ``needs_rehash`` half of
-    ``verify_credential`` is discarded, so callers that care about
-    migrating legacy bcrypt hashes must switch to ``verify_credential``.
-    """
-    warnings.warn(
-        "check_pass is deprecated; use src.database.auth.verify_credential",
-        DeprecationWarning,
-        stacklevel=2,
-    )
-    ok, _ = verify_credential(pwd, hashed)
-    return ok
-
-
-# ==========================================
 # Teacher Authentication & Profiles
 # ==========================================
 
 
-@db_retry_read()
-def check_teacher_exists(username: str) -> bool:
-    username = username.strip().lower()
-    response = (
-        supabase.table("teachers").select("username").eq("username", username).limit(1).execute()
-    )
-    return bool(response.data)
-
-
 @db_retry_write
-def create_teacher(
-    username: str, password: str, name: str, *, auth_user_id: Optional[str] = None
-) -> List[Dict[str, Any]]:
+def request_teacher_account(
+    username: str, password: str, name: str, *, auth_user_id: str, email: str
+) -> None:
+    """Save a registration that an administrator must approve on ``/admin``.
+
+    Registering again before approval replaces the caller's own request.
+    """
+    auth_user_id = _require_id(auth_user_id, "auth_user_id")
+    if not is_college_email(email):
+        raise ValueError(COLLEGE_EMAIL_ERROR)
     username = username.strip().lower()
     name = name.strip()
     if not username:
@@ -248,7 +177,17 @@ def create_teacher(
     # https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html
     if not isinstance(password, str) or len(password) < TEACHER_PASSWORD_MIN_LENGTH:
         raise ValueError(f"password must be at least {TEACHER_PASSWORD_MIN_LENGTH} characters")
+    owned = supabase.table("teachers").select("teacher_id").eq("auth_user_id", auth_user_id)
+    if owned.limit(1).execute().data:
+        raise ValueError("This Google account already has a teacher account.")
+    for table in ("teachers", "teacher_requests"):
+        taken = supabase.table(table).select("auth_user_id").eq("username", username)
+        rows = taken.limit(1).execute().data
+        if rows and rows[0]["auth_user_id"] != auth_user_id:
+            raise ValueError("Username is already taken.")
     data = {
+        "auth_user_id": auth_user_id,
+        "email": email,
         "username": username,
         # Argon2id (OWASP Password Storage Cheat Sheet) -- never store or
         # log the plaintext password.
@@ -256,41 +195,7 @@ def create_teacher(
         "password": hash_password(password),
         "name": name,
     }
-    if auth_user_id is not None:
-        data["auth_user_id"] = _require_id(auth_user_id, "auth_user_id")
-    response = supabase.table("teachers").insert(data).execute()
-    return response.data or []
-
-
-@db_retry_read()
-def teacher_login(username: str, password: str) -> Optional[Dict[str, Any]]:
-    """Verify a teacher login. Returns the teacher WITHOUT the password hash.
-
-    Only the columns needed for login are selected (no SELECT *), and the
-    stored hash is stripped from the returned dict: a credential hash must
-    never be handed to UI code / session state.
-    """
-    username = username.strip().lower()
-    response = (
-        supabase.table("teachers")
-        .select("teacher_id, username, password, name")
-        .eq("username", username)
-        .limit(1)
-        .execute()
-    )
-    if not response.data:
-        return None
-    teacher = dict(response.data[0])
-    stored = teacher.pop("password", "")
-    ok, _needs_rehash = verify_credential(password, stored)
-    if not ok:
-        return None
-    # NOTE: when needs_rehash is True the caller (login flow) should
-    # re-hash with hash_password and update the row -- transparent
-    # migration of legacy bcrypt hashes to Argon2id. Not done here because
-    # this is a read path; the write belongs to the login flow, which also
-    # owns rate limiting (see rate_limit.py).
-    return teacher
+    supabase.table("teacher_requests").upsert(data, on_conflict="auth_user_id").execute()
 
 
 # ==========================================
@@ -342,20 +247,6 @@ def get_student_for_login(student_id_or_usn: str) -> Optional[Dict[str, Any]]:
 
 
 @db_retry_read()
-def get_student_by_usn(usn: str) -> Optional[Dict[str, Any]]:
-    """Fetch a student by USN. Explicit columns; does NOT return pin_hash."""
-    usn = validate_usn(usn)
-    response = (
-        supabase.table("students")
-        .select(_STUDENT_PROFILE_COLUMNS)
-        .eq("usn", usn)
-        .limit(1)
-        .execute()
-    )
-    return response.data[0] if response.data else None
-
-
-@db_retry_read()
 def get_student_by_id(student_id: str) -> Optional[Dict[str, Any]]:
     """Fetch a student profile visible to this user, without the PIN hash."""
     student_id = _require_id(student_id, "student_id")
@@ -368,6 +259,18 @@ def get_student_by_id(student_id: str) -> Optional[Dict[str, Any]]:
     if isinstance(data, list) and data and isinstance(data[0], dict):
         return data[0] or None
     return None
+
+
+@db_retry_read()
+def get_face_templates(student_ids: List[str]) -> List[Dict[str, Any]]:
+    """``student_id`` and ``face_embedding`` for the students this teacher teaches.
+
+    Other ids are left out of the result (migration 019).
+    """
+    response = supabase.rpc(
+        "get_class_face_templates", {"p_student_ids": student_ids}
+    ).execute()
+    return response.data or []
 
 
 @db_retry_read()
@@ -398,11 +301,49 @@ def get_all_students(
     return response.data or []
 
 
+def _unit(vector: List[float]) -> List[float]:
+    length = math.hypot(*vector) or 1.0
+    return [x / length for x in vector]
+
+
+@db_retry_read()
+def is_face_registered(face_embedding: List[float], threshold: float) -> bool:
+    """True when an enrolled student's face is within ``threshold`` of this one.
+
+    The data API runs this with the service role: under RLS a new student sees
+    no other row, so the check would always pass. It returns only yes or no,
+    never whose face matched.
+    """
+    # shortcut: reads every stored template, about 3 MB per 1,000 students; move
+    # the comparison into SQL when registration gets slow.
+    query = _unit(face_embedding)
+    offset = 0
+    while True:
+        rows = (
+            supabase.table("students")
+            .select("student_id, face_embedding")
+            .order("student_id")
+            .range(offset, offset + 499)
+            .execute()
+        ).data
+        if not rows:
+            return False
+        for row in rows:
+            stored = row.get("face_embedding") or []
+            # One template, or a list of them.
+            for template in stored if stored and isinstance(stored[0], list) else [stored]:
+                if (
+                    len(template) == len(query)
+                    and math.dist(query, _unit(template)) <= threshold
+                ):
+                    return True
+        offset += len(rows)
+
+
 @db_retry_write
 def create_student(
     name: str,
     face_embedding: Optional[Any] = None,
-    voice_embedding: Optional[Any] = None,
     *,
     pin: str,
     usn: Optional[str] = None,
@@ -426,7 +367,6 @@ def create_student(
     data: Dict[str, Any] = {
         "name": name,
         "face_embedding": face_embedding,
-        "voice_embedding": voice_embedding,
         "pin_hash": pin_hash,
     }
     if usn is not None:
@@ -439,121 +379,21 @@ def create_student(
         auth_user_id = get_supabase_user_id()
     if auth_user_id:
         data["auth_user_id"] = _require_id(auth_user_id, "auth_user_id")
-    response = supabase.table("students").insert(data).execute()
-    return response.data or []
-
-
-def cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:
-    """Cosine similarity of two equal-length vectors, in [-1, 1].
-
-    A zero-norm vector has no direction, so its similarity to anything is
-    defined as 0.0 here (rather than raising) -- a zero embedding can never
-    count as a match. Defined in this module (not imported from pipelines)
-    to avoid a ``pipelines -> database -> pipelines`` circular import.
-    """
-    if len(a) != len(b) or len(a) == 0:
-        raise ValueError("embeddings must be non-empty and of equal length")
-    dot = sum(float(x) * float(y) for x, y in zip(a, b, strict=False))
-    norm_a = math.sqrt(sum(float(x) * float(x) for x in a))
-    norm_b = math.sqrt(sum(float(y) * float(y) for y in b))
-    if norm_a == 0.0 or norm_b == 0.0:
-        return 0.0
-    return dot / (norm_a * norm_b)
-
-
-def _normalise_gallery(stored: Any) -> List[List[float]]:
-    """Parse a stored ``face_embedding`` (one 128-vector or a list of them)."""
-    gallery: List[List[float]] = []
-    if not stored:
-        return gallery
-    if isinstance(stored, list) and stored and isinstance(stored[0], (int, float)):
-        if len(stored) == FACE_EMBEDDING_DIM:
-            gallery.append([float(x) for x in stored])
-        return gallery
-    if isinstance(stored, list):
-        for item in stored:
-            if isinstance(item, list) and len(item) == FACE_EMBEDDING_DIM:
-                gallery.append([float(x) for x in item])
-    return gallery
-
-
-def _validate_embedding(new_embedding: Any) -> List[float]:
-    if not isinstance(new_embedding, list) or len(new_embedding) != FACE_EMBEDDING_DIM:
-        raise ValueError(f"New face embedding must be a {FACE_EMBEDDING_DIM}-dimensional vector")
-    if not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in new_embedding):
-        raise ValueError("Face embedding must contain only numbers")
-    if not all(math.isfinite(float(x)) for x in new_embedding):
-        raise ValueError("Face embedding must contain only finite numbers")
-    return [float(x) for x in new_embedding]
-
-
-@db_retry_write
-def add_student_face_embedding(
-    student_id: str,
-    new_embedding: List[float],
-    *,
-    reauthenticated: bool = False,
-    max_embeddings: int = MAX_FACE_EMBEDDINGS,
-) -> Optional[List[Dict[str, Any]]]:
-    """Append a face template to a student, only after re-authentication.
-
-    - ``reauthenticated`` MUST be True: adding a biometric template is a
-      sensitive action and requires a fresh authentication (PIN + face, or
-      equivalent) immediately before the call. ``PermissionError`` otherwise.
-      The old code let any logged-in session add templates unchecked.
-    - The new template must have cosine similarity >=
-      ``FACE_SIMILARITY_THRESHOLD`` (0.85, provisional -- see the constant's
-      comment / ISO/IEC 19795-1) to at least one existing verified template,
-      otherwise it is rejected as plausibly the wrong person. A student
-      with no existing templates (fresh enrolment) is exempt from the check.
-    - The ORIGINAL enrolment template (gallery index 0) is NEVER evicted:
-      it is the verified anchor. When the gallery would exceed
-      ``max_embeddings``, the oldest *non-original* template is dropped
-      first, so the gallery keeps the original plus the most recent ones.
-    """
-    student_id = _require_id(student_id, "student_id")
-    if not reauthenticated:
-        # OWASP Authentication Cheat Sheet: sensitive actions require
-        # re-authentication; a stale session alone is not enough.
-        # https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html
-        raise PermissionError("Adding a face embedding requires fresh re-authentication")
-    new_vec = _validate_embedding(new_embedding)
-    if not isinstance(max_embeddings, int) or max_embeddings < 1:
-        raise ValueError("max_embeddings must be a positive integer")
-
-    response = (
-        supabase.table("students")
-        .select("face_embedding")
-        .eq("student_id", student_id)
-        .limit(1)
-        .execute()
-    )
-    if not response.data:
-        return None
-    gallery = _normalise_gallery(response.data[0].get("face_embedding"))
-
-    if gallery:
-        best = max(cosine_similarity(new_vec, existing) for existing in gallery)
-        if best < FACE_SIMILARITY_THRESHOLD:
+    try:
+        response = supabase.table("students").insert(data).execute()
+    except Exception as exc:
+        if getattr(exc, "code", None) != "23505":  # unique_violation
+            raise
+        if "auth_user_id" in str(exc):
             raise ValueError(
-                "New face embedding too dissimilar to the student's verified "
-                f"templates (max cosine similarity {best:.3f} < "
-                f"{FACE_SIMILARITY_THRESHOLD}); refusing to add it"
-            )
-
-    gallery.append(new_vec)
-    # Cap, preserving index 0 (original enrolment) always: drop the oldest
-    # non-original template(s) first.
-    while len(gallery) > max_embeddings:
-        del gallery[1]
-
-    update_resp = (
-        supabase.table("students")
-        .update({"face_embedding": gallery})
-        .eq("student_id", student_id)
-        .execute()
-    )
-    return update_resp.data
+                "This Google account already has a student profile. "
+                "Sign in with its USN and PIN."
+            ) from exc
+        raise ValueError(
+            "This USN already has an account. If it is not yours, ask your "
+            "administrator to remove it, then register again."
+        ) from exc
+    return response.data or []
 
 
 # ==========================================
@@ -589,21 +429,6 @@ def create_subject(
     }
     response = supabase.table("subjects").insert(data).execute()
     return response.data or []
-
-
-@db_retry_read()
-def get_subject_by_join_code(join_code: str) -> Optional[Dict[str, Any]]:
-    """Fetch a subject by its (separate, URL-safe) join_code, not subject_code."""
-    if not isinstance(join_code, str) or not join_code.strip():
-        return None
-    response = (
-        supabase.table("subjects")
-        .select("subject_id, subject_code, name, section, teacher_id, join_code")
-        .eq("join_code", join_code.strip())
-        .limit(1)
-        .execute()
-    )
-    return response.data[0] if response.data else None
 
 
 @db_retry_write
@@ -644,22 +469,6 @@ def get_subject_join_code(subject_id: str) -> Optional[str]:
 
 
 @db_retry_read()
-def is_student_enrolled(student_id: str, subject_id: str) -> bool:
-    """True iff the student is enrolled in the subject."""
-    student_id = _require_id(student_id, "student_id")
-    subject_id = _require_id(subject_id, "subject_id")
-    response = (
-        supabase.table("subject_students")
-        .select("student_id")
-        .eq("student_id", student_id)
-        .eq("subject_id", subject_id)
-        .limit(1)
-        .execute()
-    )
-    return bool(response.data)
-
-
-@db_retry_read()
 def get_enrolled_students(
     subject_id: str, limit: int = DEFAULT_PAGE_SIZE, offset: int = 0
 ) -> List[Dict[str, Any]]:
@@ -673,30 +482,6 @@ def get_enrolled_students(
         {"p_subject_id": subject_id, "p_limit": limit, "p_offset": offset},
     ).execute()
     return response.data or []
-
-
-@db_retry_read()
-def get_subject_session_summary(subject_id: str) -> Dict[str, Any]:
-    """Session counts for one subject from ``attendance_sessions``.
-
-    Returns {"total_classes": int, "session_timestamps": [str, ...]}.
-    Used by get_student_subjects so the student dashboard is not left
-    with total_classes=0 after the Phase 0 pagination rewrite.
-    """
-    subject_id = _require_id(subject_id, "subject_id")
-    response = (
-        supabase.table("attendance_sessions")
-        .select("session_id, started_at")
-        .eq("subject_id", subject_id)
-        .order("started_at")
-        .limit(MAX_PAGE_SIZE)
-        .execute()
-    )
-    rows = response.data or []
-    return {
-        "total_classes": len(rows),
-        "session_timestamps": [r.get("started_at") for r in rows if r.get("started_at")],
-    }
 
 
 @db_retry_read()
@@ -779,38 +564,27 @@ def get_student_subjects(
 ) -> List[Dict[str, Any]]:
     """Return ONE page of a student's enrolments with subject details.
 
-    NOTE (breaking change vs the old version): ``total_classes`` /
-    ``session_timestamps`` are no longer computed here -- computing them
-    required loading every attendance log for every subject. Callers that
-    need session counts must query ``attendance_sessions`` (count) for the
-    subject instead.
+    Each subject also gets ``total_classes`` and ``session_timestamps`` from
+    its sessions.
     """
     student_id = _require_id(student_id, "student_id")
     limit, offset = _validate_pagination(limit, offset)
     response = (
         supabase.table("subject_students")
         .select(
-            "subject_id, enrolled_at, subjects(subject_id, subject_code, name, section, teacher_id)"
+            "subject_id, enrolled_at, subjects(subject_id, subject_code, name, section, "
+            "teacher_id, attendance_sessions(started_at))"
         )
         .eq("student_id", student_id)
         .range(offset, offset + limit - 1)
         .execute()
     )
     enrollments = response.data or []
-    # Restore total_classes / session_timestamps without loading attendance
-    # logs: count sessions in SQL (attendance_sessions). Bounded: one
-    # small query per enrolled subject on the current page.
     for item in enrollments:
         sub = item.get("subjects") or {}
-        sid = sub.get("subject_id")
-        if not sid:
-            continue
-        try:
-            summary = get_subject_session_summary(sid)
-        except Exception:
-            summary = {"total_classes": 0, "session_timestamps": []}
-        sub["total_classes"] = summary["total_classes"]
-        sub["session_timestamps"] = summary["session_timestamps"]
+        sessions = sub.pop("attendance_sessions", None) or []
+        sub["total_classes"] = len(sessions)
+        sub["session_timestamps"] = [s["started_at"] for s in sessions]
     return enrollments
 
 
@@ -840,98 +614,40 @@ def get_student_attendance(
 
 
 @db_retry_write
-def create_attendance(logs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Batch-insert attendance records for a classroom session.
+def save_attendance_session(
+    subject_id: str, teacher_id: str, method: str, records: List[Dict[str, Any]]
+) -> Dict[str, Any]:
+    """Save a class session and its records together; return the session row.
 
-    WARNING: plain insert -- re-running the same session creates duplicate
-    rows. Prefer :func:`create_attendance_upsert`, which is idempotent on
-    ``(session_id, student_id)``. Kept for backwards compatibility.
-    """
-    if not logs:
-        return []
-    response = supabase.table("attendance_logs").insert(logs).execute()
-    return response.data or []
-
-
-@db_retry_write
-def create_attendance_upsert(logs: List[Dict[str, Any]], session_id: str) -> List[Dict[str, Any]]:
-    """Idempotently write a session's attendance logs.
-
-    Uses ``upsert(..., on_conflict="session_id,student_id")`` backed by the
-    Phase 0 migration's ``UNIQUE (session_id, student_id)`` constraint on
-    ``attendance_logs``: re-submitting the same session updates the rows
-    instead of duplicating them. Every log is stamped with ``session_id``
-    (overriding any caller-supplied value, so logs cannot be filed under
-    the wrong session). Each log must carry ``student_id`` and
-    ``subject_id``.
-    """
-    session_id = _require_id(session_id, "session_id")
-    if not logs:
-        return []
-    prepared: List[Dict[str, Any]] = []
-    for log in logs:
-        if not isinstance(log, dict):
-            raise ValueError("each attendance log must be a dict")
-        if not log.get("student_id") or not log.get("subject_id"):
-            raise ValueError("each attendance log needs student_id and subject_id")
-        row = dict(log)
-        row["session_id"] = session_id
-        prepared.append(row)
-    response = (
-        supabase.table("attendance_logs")
-        .upsert(prepared, on_conflict="session_id,student_id")
-        .execute()
-    )
-    return response.data or []
-
-
-@db_retry_write
-def create_session(subject_id: str, teacher_id: str, method: str) -> Dict[str, Any]:
-    """Create an attendance session row and return it (with its UUID).
-
-    The teacher must own the subject (``PermissionError`` otherwise), so a
-    teacher cannot open sessions for another teacher's subject. ``method``
-    must be one of ``face`` / ``voice`` / ``manual`` / ``pin``. The
-    returned dict is the inserted ``attendance_sessions`` row; its
-    ``session_id`` is passed to :func:`create_attendance_upsert`.
+    One Postgres function (migration 018) does both writes, so a failure
+    leaves nothing behind: a session without records marks everyone absent.
+    The teacher must own the subject (``PermissionError`` otherwise).
+    ``method`` is one of ``face`` / ``voice`` / ``manual`` / ``pin``. Each
+    record needs ``student_id`` and ``is_present``; ``confidence`` is optional.
     """
     subject_id = _require_id(subject_id, "subject_id")
     teacher_id = _require_id(teacher_id, "teacher_id")
     if method not in SESSION_METHODS:
         raise ValueError(f"method must be one of {', '.join(SESSION_METHODS)}")
+    if not records:
+        raise ValueError("attendance records are required")
     _verify_subject_owner(subject_id, teacher_id)
-    data = {"subject_id": subject_id, "teacher_id": teacher_id, "method": method}
-    response = supabase.table("attendance_sessions").insert(data).execute()
-    rows = response.data or []
-    if not rows:
-        raise RuntimeError("create_session: insert returned no row")
-    return rows[0]
-
-
-@db_retry_read()
-def get_attendance_for_teacher(
-    teacher_id: str, limit: int = DEFAULT_PAGE_SIZE, offset: int = 0
-) -> List[Dict[str, Any]]:
-    """Return ONE page of attendance records for subjects owned by a teacher.
-
-    A single paginated query: the embedded ``subjects!inner`` join filters
-    server-side to this teacher's subjects, so no subject list and no full
-    log table is ever loaded client-side (the old version fetched all of
-    both). Records keep their embedded ``subjects`` dict.
-    """
-    teacher_id = _require_id(teacher_id, "teacher_id")
-    limit, offset = _validate_pagination(limit, offset)
-    response = (
-        supabase.table("attendance_logs")
-        .select(
-            "id, session_id, student_id, subject_id, timestamp, is_present, "
-            "subjects!inner(subject_id, name, subject_code, teacher_id)"
-        )
-        .eq("subjects.teacher_id", teacher_id)
-        .range(offset, offset + limit - 1)
-        .execute()
-    )
-    return response.data or []
+    response = supabase.rpc(
+        "save_attendance_session",
+        {
+            "p_subject_id": subject_id,
+            "p_method": method,
+            "p_records": [
+                {
+                    "student_id": _require_id(row.get("student_id"), "student_id"),
+                    "is_present": bool(row.get("is_present")),
+                    "confidence": row.get("confidence"),
+                }
+                for row in records
+            ],
+        },
+    ).execute()
+    return response.data
 
 
 # --- Ownership helpers -------------------------------------------------------
@@ -1045,42 +761,15 @@ def delete_attendance_session(session_id: str, *, teacher_id: str) -> Dict[str, 
     return {"session_id": session_id, "subject_id": str(subject_id)}
 
 
-@db_retry_write
-def delete_subject(subject_id: str, *, teacher_id: str) -> None:
-    """Delete a subject and its relations -- only if the teacher owns it.
-
-    ``teacher_id`` is REQUIRED (keyword-only); ``PermissionError`` otherwise.
-    The deletes below run in dependency order, but they are NOT the
-    transactional protection: atomicity must come from the Phase 0 SQL
-    migration (``ON DELETE CASCADE`` foreign keys / a transactional RPC),
-    because three sequential app-level deletes can partially fail and
-    leave orphaned rows. This function requires ownership first so a
-    failed / partial delete can never be triggered against another
-    teacher's subject in the first place.
-    """
-    subject_id = _require_id(subject_id, "subject_id")
-    teacher_id = _require_id(teacher_id, "teacher_id")
-    _verify_subject_owner(subject_id, teacher_id)
-    supabase.table("attendance_logs").delete().eq("subject_id", subject_id).execute()
-    supabase.table("attendance_sessions").delete().eq("subject_id", subject_id).execute()
-    supabase.table("subject_students").delete().eq("subject_id", subject_id).execute()
-    supabase.table("subjects").delete().eq("subject_id", subject_id).execute()
-
-
 def delete_subject_transactional(subject_id: str, *, teacher_id: str) -> Dict[str, Any]:
     """Delete a subject atomically via the ``delete_subject_tx`` RPC.
 
-    Phase 3 (SPEC Phase 3 item 4 / audit 51): the old
-    :func:`delete_subject` runs four sequential deletes, which can
-    partially fail and leave orphaned rows. This function calls the
+    Calls the
     ``delete_subject_tx(p_subject_id, p_teacher_id)`` Postgres
     function (migration 005_phase3_privacy.sql), which verifies
     ownership inside the database and deletes attendance logs,
     sessions, enrolments and the subject in ONE transaction —
-    all-or-nothing. ``delete_subject`` is kept for backwards
-    compatibility (and for databases where 005 has not been applied
-    yet); new code — including the delete confirmation dialog — must
-    use this function. Raises ``PermissionError`` when the teacher
+    all-or-nothing. Raises ``PermissionError`` when the teacher
     does not own the subject, ``RuntimeError`` when the RPC itself
     is unavailable (e.g. migration 005 not applied yet — run it
     before relying on this path). No retry: a write executes once.
@@ -1179,8 +868,7 @@ def teacher_login_with_rehash(
     """Teacher login that also reports whether the stored hash needs rehashing.
 
     Returns ``(teacher_without_hash, needs_rehash)`` on success, ``None``
-    on failure. :func:`teacher_login` is kept for backwards compatibility
-    (it discards the rehash flag); new login flows must use this function
+    on failure. Login flows must use this function
     and call :func:`update_teacher_password_hash` with
     ``hash_password(password)`` when ``needs_rehash`` is True.
     """
@@ -1200,37 +888,6 @@ def teacher_login_with_rehash(
     if not ok:
         return None
     return teacher, bool(needs_rehash)
-
-
-@db_retry_write
-def update_voice_embedding(student_id: str, voice_embedding: List[float]) -> List[Dict[str, Any]]:
-    """Replace a student's stored voice embedding (voice re-enrolment).
-
-    This writes the legacy ``students.voice_embedding`` column used by
-    the Phase 0/1 voice dialog (Resemblyzer 256-d). The 192-d ECAPA-TDNN
-    embeddings of Phase 2 live in the separate ``voice_embeddings``
-    pgvector table (migration 004) and are written by the Phase 2
-    worker, not here. The embedding must be a non-empty list of finite
-    numbers; the caller must have re-authenticated the student (PIN)
-    before calling — see ``dialog_voice_attend.voice_reenroll_dialog``.
-    """
-    student_id = _require_id(student_id, "student_id")
-    if (
-        not isinstance(voice_embedding, list)
-        or not voice_embedding
-        or not all(
-            isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(float(x))
-            for x in voice_embedding
-        )
-    ):
-        raise ValueError("voice_embedding must be a non-empty list of finite numbers")
-    response = (
-        supabase.table("students")
-        .update({"voice_embedding": [float(x) for x in voice_embedding]})
-        .eq("student_id", student_id)
-        .execute()
-    )
-    return response.data or []
 
 
 @db_retry_read()
@@ -1296,6 +953,9 @@ def get_attendance_records(
         )
         .eq("subjects.teacher_id", teacher_id)
         .order("timestamp", desc=True)
+        # A whole session shares one timestamp; without a tie-break, pages
+        # can repeat or skip students.
+        .order("id")
     )
     if subject_id is not None:
         query = query.eq("subject_id", subject_id)
@@ -1310,65 +970,30 @@ def get_attendance_records(
 
 
 @db_retry_read()
-def count_attendance_for_teacher(
+def get_teacher_sessions(
     teacher_id: str,
     *,
     subject_id: Optional[str] = None,
-    is_present: Optional[bool] = None,
-) -> int:
-    """Row count for :func:`get_attendance_records` without loading rows.
-
-    Uses PostgREST ``count="exact"`` so the Records page can page
-    through ``N`` records while fetching one page at a time.
-    """
+    limit: int = DEFAULT_PAGE_SIZE,
+    offset: int = 0,
+) -> List[Dict[str, Any]]:
+    """One page of a teacher's class sessions, newest first, each with all its marks."""
     teacher_id = _require_id(teacher_id, "teacher_id")
-    if subject_id is not None:
-        subject_id = _require_id(subject_id, "subject_id")
+    limit, offset = _validate_pagination(limit, offset)
     query = (
-        supabase.table("attendance_logs")
-        .select("id, subjects!inner(subject_id, teacher_id)", count="exact")
+        supabase.table("attendance_sessions")
+        .select(
+            "session_id, subject_id, started_at, "
+            "subjects!inner(name, subject_code, teacher_id), "
+            "attendance_logs(is_present, timestamp)"
+        )
         .eq("subjects.teacher_id", teacher_id)
+        .order("started_at", desc=True)
+        .order("session_id")
     )
     if subject_id is not None:
-        query = query.eq("subject_id", subject_id)
-    if is_present is not None:
-        query = query.eq("is_present", bool(is_present))
-    response = query.execute()
-    count = getattr(response, "count", None)
-    if isinstance(count, int):
-        return count
-    return len(response.data or [])
-
-
-@db_retry_read()
-def get_session_counts(subject_id: str) -> Dict[str, Any]:
-    """Session counts for one subject from the SQL view ``v_session_counts``.
-
-    Returns ``{"total_classes": int, "first_session_at": str|None,
-    "last_session_at": str|None}``; zero classes when the subject has
-    no sessions yet. The count is computed in SQL, not by loading
-    ``attendance_sessions`` rows.
-    """
-    subject_id = _require_id(subject_id, "subject_id")
-    response = (
-        supabase.table("v_session_counts")
-        .select("subject_id, total_classes, first_session_at, last_session_at")
-        .eq("subject_id", subject_id)
-        .limit(1)
-        .execute()
-    )
-    if not response.data:
-        return {
-            "total_classes": 0,
-            "first_session_at": None,
-            "last_session_at": None,
-        }
-    row = response.data[0]
-    return {
-        "total_classes": int(row.get("total_classes") or 0),
-        "first_session_at": row.get("first_session_at"),
-        "last_session_at": row.get("last_session_at"),
-    }
+        query = query.eq("subject_id", _require_id(subject_id, "subject_id"))
+    return query.range(offset, offset + limit - 1).execute().data or []
 
 
 @db_retry_read()
@@ -1377,9 +1002,7 @@ def get_teacher_attendance_totals(
 ) -> Dict[str, int]:
     """Records-page totals in one RPC (migration 013).
 
-    Returns ``{"total_logs", "total_present", "total_sessions"}``: the same
-    numbers :func:`count_attendance_for_teacher` (all / present) and
-    :func:`get_session_counts` (summed per subject) give, from one query.
+    Returns ``{"total_logs", "total_present", "total_sessions"}``.
     """
     teacher_id = _require_id(teacher_id, "teacher_id")
     if subject_id is not None:
@@ -1392,37 +1015,6 @@ def get_teacher_attendance_totals(
     return {
         key: int(row.get(key) or 0)
         for key in ("total_logs", "total_present", "total_sessions")
-    }
-
-
-@db_retry_read()
-def get_attendance_percentage(student_id: str, subject_id: str) -> Dict[str, Any]:
-    """Attendance percentage for one student in one subject, from SQL.
-
-    Reads the ``v_attendance_percentages`` view (migration 004), which
-    counts only sessions on/after the student's ``enrolled_at``.
-    Returns ``{"total_classes": int, "present_classes": int,
-    "attendance_pct": float|None}`` (``None`` when there are no sessions
-    yet — "no data", not 0%).
-    """
-    student_id = _require_id(student_id, "student_id")
-    subject_id = _require_id(subject_id, "subject_id")
-    response = (
-        supabase.table("v_attendance_percentages")
-        .select("student_id, subject_id, total_classes, present_classes, attendance_pct")
-        .eq("student_id", student_id)
-        .eq("subject_id", subject_id)
-        .limit(1)
-        .execute()
-    )
-    if not response.data:
-        return {"total_classes": 0, "present_classes": 0, "attendance_pct": None}
-    row = response.data[0]
-    pct = row.get("attendance_pct")
-    return {
-        "total_classes": int(row.get("total_classes") or 0),
-        "present_classes": int(row.get("present_classes") or 0),
-        "attendance_pct": None if pct is None else float(pct),
     }
 
 
@@ -1489,9 +1081,9 @@ def iter_attendance_csv(
     rows never holds the whole export in memory. Rows are fetched with
     :func:`get_attendance_records` (paginated, server-side filtered).
     The ``csv`` module quotes fields, so student/subject names containing
-    commas, quotes or newlines cannot break the file or inject formulas
-    as raw text — values are data, never markup. ``page_size`` is capped
-    at ``MAX_PAGE_SIZE``.
+    commas, quotes or newlines cannot break the file; text a spreadsheet
+    would run as a formula gets a leading apostrophe. ``page_size`` is
+    capped at ``MAX_PAGE_SIZE``.
     """
     import csv
     import io
@@ -1511,6 +1103,10 @@ def iter_attendance_csv(
     csv.DictWriter(header_buf, fieldnames=fieldnames).writeheader()
     yield header_buf.getvalue()
 
+    def text(value: Any) -> str:
+        value = str(value or "")
+        return f"'{value}" if value.startswith(("=", "+", "-", "@", "\t", "\r")) else value
+
     offset = 0
     while True:
         page = get_attendance_records(
@@ -1525,11 +1121,11 @@ def iter_attendance_csv(
             student = row.get("students") or {}
             writer.writerow(
                 {
-                    "timestamp": row.get("timestamp") or "",
-                    "subject_code": subject.get("subject_code") or "",
-                    "subject_name": subject.get("name") or "",
-                    "student_usn": student.get("usn") or "",
-                    "student_name": student.get("name") or "",
+                    "timestamp": to_local(row.get("timestamp")) or "",
+                    "subject_code": text(subject.get("subject_code")),
+                    "subject_name": text(subject.get("name")),
+                    "student_usn": text(student.get("usn")),
+                    "student_name": text(student.get("name")),
                     "is_present": bool(row.get("is_present", False)),
                 }
             )

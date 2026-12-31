@@ -1,6 +1,6 @@
 """Shared visual language for the SmartClass Streamlit app.
 
-Fonts and the palette live in ``src/ui/theme.py``; page backgrounds in
+The palette lives in ``src/ui/theme.py``, fonts in ``.streamlit/config.toml``; page backgrounds in
 ``src/ui/backgrounds.py`` (re-exported here so existing imports keep
 working). This module declares the palette as ``--sa-*`` CSS variables,
 restyles Streamlit's widgets with them, and defines the small set of
@@ -10,7 +10,7 @@ restyles Streamlit's widgets with them, and defines the small set of
 import streamlit as st
 
 from src.ui.backgrounds import style_bg_dashboard, style_bg_home
-from src.ui.theme import css_variables, is_dark_theme as _is_dark_theme, load_fonts
+from src.ui.theme import css_variables, is_dark_theme as _is_dark_theme
 
 __all__ = [
     "is_dark_theme",
@@ -30,32 +30,36 @@ _TONES = (
     # The final "yes, remove it" in a confirmation dialog: solid red.
     (
         ('[class*="delete_confirm"]', '[class*="st-key-unenroll_confirm"]'),
-        "background:var(--sa-bad); border:1px solid var(--sa-bad); color:var(--sa-bad-ink)",
+        "--edge:color-mix(in srgb, var(--sa-bad) 60%, black); --lift:3px; background:var(--sa-bad); border:1px solid var(--sa-bad); color:var(--sa-bad-ink)",
         "background:var(--sa-bad); border-color:var(--sa-bad); filter:brightness(1.08)",
     ),
-    # Opening a delete, clearing, marking absent: red outline.
+    # Opening a delete, removing, rejecting, marking absent: red outline.
     (
         (
             '[class*="st-key-delete"]:not([class*="cancel"]):not([class*="confirm"])',
             '[class*="st-key-unenroll_"]:not([class*="cancel"]):not([class*="confirm"])',
-            '[class*="st-key-privacy_delete"]',
+            '[class*="st-key-privacy_"]',
+            '[class*="st-key-reject_"]',
+            '[class*="st-key-dlg_del_"]',
+            '[class*="st-key-btn_remove_ws_img"]',
             '[class*="st-key-btn_clear_photos"]',
             '[class*="st-key-dlg_clear_all"]',
             '[class*="st-key-abs_"]',
             '[class*="st-key-mark_absent_"]',
             '[class*="st-key-absent_history_"]',
         ),
-        "background:var(--sa-surface); border:1px solid var(--sa-bad); color:var(--sa-bad)",
+        "--edge:var(--sa-bad); background:var(--sa-surface); border:1px solid var(--sa-bad); color:var(--sa-bad)",
         "background:var(--sa-bad-soft); border-color:var(--sa-bad)",
     ),
-    # Presence: green outline.
+    # Presence and approval: green outline.
     (
         (
             '[class*="st-key-pres_"]',
+            '[class*="st-key-approve_"]',
             '[class*="st-key-mark_present_"]',
             '[class*="st-key-attended_history_"]',
         ),
-        "background:var(--sa-surface); border:1px solid var(--sa-ok); color:var(--sa-ok)",
+        "--edge:var(--sa-ok); background:var(--sa-surface); border:1px solid var(--sa-ok); color:var(--sa-ok)",
         "background:var(--sa-ok-soft); border-color:var(--sa-ok)",
     ),
 )
@@ -75,7 +79,7 @@ def _tone_css() -> str:
         rules.append(", ".join(f"{_SCOPE} {s} button *" for s in selectors) + " { color:inherit !important; }")
         rules.append(
             ", ".join(f"{_SCOPE} {s} button:hover" for s in selectors)
-            + f" {{ {important(hover)}; box-shadow:none !important; }}"
+            + f" {{ {important(hover)}; }}"
         )
     return "\n".join(rules)
 
@@ -97,6 +101,7 @@ html, body, .stApp, .stApp input, .stApp textarea, .stApp button {
 }
 .block-container { max-width:1120px; padding-top:1.4rem !important; padding-bottom:3rem !important; }
 :where(.stApp, [data-testid="stDialog"]) :where(p, li, label), :where([data-testid="stMarkdownContainer"]) { color:var(--sa-ink); }
+[data-testid="stText"], [data-testid="stText"] * { color:var(--sa-ink); }
 .stApp h1, .stApp h2, .stApp h3, .stApp h4 {
   font-family:'Source Serif 4', Georgia, serif !important; color:var(--sa-ink) !important;
   font-weight:600 !important; letter-spacing:-.015em;
@@ -112,39 +117,41 @@ hr, [data-testid="stDivider"] hr { border:0 !important; height:1px; background:v
 }
 :focus-visible { outline:2px solid var(--sa-accent) !important; outline-offset:2px; }
 
-/* ── Buttons: one shape, three weights, plus danger ───────────── */
-[data-testid="stButton"] > button, [data-testid="stDownloadButton"] > button,
-[data-testid="stFormSubmitButton"] > button {
-  min-height:2.75rem; border-radius:8px; padding:.5rem 1rem;
-  font-weight:600; font-size:.94rem; letter-spacing:0; box-shadow:none !important;
-  transition:background-color .15s ease, border-color .15s ease, color .15s ease, transform .12s ease, box-shadow .15s ease;
+/* ── Buttons: one raised key shape; each kind only sets its fill, ink and edge colour ── */
+/* Descendant, not child: a button with help= sits inside a tooltip wrapper. */
+:is([data-testid="stButton"], [data-testid="stDownloadButton"], [data-testid="stFormSubmitButton"]) button {
+  --edge:var(--sa-line-strong); --lift:2px;
+  min-height:2.75rem; border-radius:10px; padding:.5rem 1rem;
+  font-weight:600; font-size:.94rem; letter-spacing:0; box-shadow:0 var(--lift) 0 var(--edge) !important;
+  transition:background-color .18s ease, border-color .18s ease, color .18s ease,
+    transform .18s cubic-bezier(.2,.7,.2,1), box-shadow .18s cubic-bezier(.2,.7,.2,1);
 }
-[data-testid="stButton"] > button:active, [data-testid="stDownloadButton"] > button:active,
-[data-testid="stFormSubmitButton"] > button:active { transform:translateY(1px); }
+:is([data-testid="stButton"], [data-testid="stDownloadButton"], [data-testid="stFormSubmitButton"]) button p { font-weight:600; font-size:.94rem; }
+:is([data-testid="stButton"], [data-testid="stDownloadButton"], [data-testid="stFormSubmitButton"]) button:hover:not(:disabled) {
+  transform:translateY(-1px); box-shadow:0 calc(var(--lift) + 1px) 0 var(--edge), 0 12px 20px -10px var(--edge) !important;
+}
+:is([data-testid="stButton"], [data-testid="stDownloadButton"], [data-testid="stFormSubmitButton"]) button:active:not(:disabled) {
+  transform:translateY(var(--lift)); box-shadow:0 0 0 var(--edge) !important; transition-duration:.05s;
+}
 .stApp button[kind="primary"], .stApp button[kind="primaryFormSubmit"] {
-  background:var(--sa-accent) !important; border:1px solid var(--sa-accent) !important;
+  --edge:var(--sa-btn-edge); --lift:3px;
+  background:var(--sa-btn) !important; border:1px solid var(--sa-btn-edge) !important;
 }
 .stApp button[kind="primary"], .stApp button[kind="primary"] *,
-.stApp button[kind="primaryFormSubmit"], .stApp button[kind="primaryFormSubmit"] * { color:var(--sa-accent-ink) !important; }
-.stApp button[kind="primary"]:hover, .stApp button[kind="primaryFormSubmit"]:hover {
-  background:var(--sa-accent-hover) !important; border-color:var(--sa-accent-hover) !important;
-  transform:translateY(-1px); box-shadow:0 6px 18px -6px var(--sa-accent) !important;
-}
-.stApp button[kind="secondary"], .stApp button[kind="secondaryFormSubmit"],
-[data-testid="stDownloadButton"] > button[kind="secondary"] {
-  background:var(--sa-surface) !important;
-  border:1px solid color-mix(in srgb, var(--sa-accent) 45%, var(--sa-line-strong)) !important;
+.stApp button[kind="primaryFormSubmit"], .stApp button[kind="primaryFormSubmit"] * { color:var(--sa-btn-ink) !important; }
+.stApp button[kind="primary"]:hover, .stApp button[kind="primaryFormSubmit"]:hover { background:var(--sa-btn-hover) !important; }
+.stApp button[kind="secondary"], .stApp button[kind="secondaryFormSubmit"] {
+  background:var(--sa-surface) !important; border:1px solid var(--sa-line-strong) !important;
 }
 .stApp button[kind="secondary"], .stApp button[kind="secondary"] *,
-.stApp button[kind="secondaryFormSubmit"], .stApp button[kind="secondaryFormSubmit"] *,
-[data-testid="stDownloadButton"] > button[kind="secondary"], [data-testid="stDownloadButton"] > button[kind="secondary"] * { color:var(--sa-accent) !important; }
-.stApp button[kind="secondary"]:hover, .stApp button[kind="secondaryFormSubmit"]:hover,
-[data-testid="stDownloadButton"] > button[kind="secondary"]:hover { border-color:var(--sa-accent) !important; background:var(--sa-accent-soft) !important; }
-.stApp button[kind="tertiary"] { background:transparent !important; border:1px solid transparent !important; }
+.stApp button[kind="secondaryFormSubmit"], .stApp button[kind="secondaryFormSubmit"] * { color:var(--sa-ink) !important; }
+.stApp button[kind="secondary"]:hover, .stApp button[kind="secondaryFormSubmit"]:hover {
+  --edge:var(--sa-btn-edge); border-color:var(--sa-btn-edge) !important; background:var(--sa-accent-soft) !important; }
+.stApp button[kind="tertiary"] { --edge:transparent; background:transparent !important; border:1px solid transparent !important; }
 .stApp button[kind="tertiary"], .stApp button[kind="tertiary"] * { color:var(--sa-accent) !important; }
 .stApp button[kind="tertiary"]:hover { background:var(--sa-accent-soft) !important; }
 __TONES__
-.stApp button:disabled, .stApp button[disabled] { opacity:.45 !important; cursor:not-allowed !important; transform:none !important; }
+.stApp button:disabled, .stApp button[disabled] { --edge:transparent !important; opacity:.45 !important; cursor:not-allowed !important; transform:none !important; }
 
 /* ── Fields ───────────────────────────────────────────────────── */
 [data-testid="stTextInputRootElement"], [data-testid="stNumberInputContainer"],
@@ -212,6 +219,10 @@ div:has(> [role="listbox"]) { background:var(--sa-surface) !important; border:1p
   background:var(--sa-surface); border-color:var(--sa-line) !important; border-radius:12px !important;
 }
 
+/* A fragment gets the same wrapper; around a list of cards it must not paint a panel behind them. */
+[data-testid="stVerticalBlock"][data-test-scroll-behavior]:has(> [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"] > [data-testid="stElementContainer"] .sa-card--bare) {
+  background:transparent !important; }
+
 /* ── Media inputs ─────────────────────────────────────────────── */
 [data-testid="stFileUploader"] section, [data-testid="stFileUploaderDropzone"], [data-testid="stCameraInput"],
 [data-testid="stAudioInput"] {
@@ -225,6 +236,10 @@ div:has(> [role="listbox"]) { background:var(--sa-surface) !important; border:1p
 }
 [data-testid="stFileUploader"] button, [data-testid="stFileUploader"] button *,
 [data-testid="stCameraInput"] button, [data-testid="stCameraInput"] button * { color:var(--sa-ink) !important; fill:var(--sa-ink) !important; }
+/* The "?" beside a label is an outline icon in a button: undo the button look and the solid fill. */
+[data-testid="stWidgetLabel"] [data-testid="stTooltipIcon"] button { background:transparent !important; border:0 !important; }
+[data-testid="stWidgetLabel"] [data-testid="stTooltipIcon"] svg, [data-testid="stWidgetLabel"] [data-testid="stTooltipIcon"] svg * {
+  stroke:var(--sa-muted) !important; fill:none !important; }
 /* config.toml pins base="light", so these widgets paint light-grey insides in both themes. */
 [data-testid="stAudioInput"] div, [data-testid="stAudioInput"] span,
 [data-testid="stCameraInput"] div { background-color:transparent !important; }
@@ -289,8 +304,7 @@ div:has(> [role="listbox"]) { background:var(--sa-surface) !important; border:1p
 [data-testid="stSidebar"] [data-testid="stButton"] > button > div { justify-content:flex-start; width:100%; }
 /* :hover listed too, or the generic primary hover rule wins and paints green text on green. */
 [data-testid="stSidebar"] button[kind="primary"], [data-testid="stSidebar"] button[kind="primary"]:hover {
-  background:var(--sa-accent-soft) !important; border-color:transparent !important;
-  transform:none; box-shadow:none !important; /* the active nav item is a state, not a call to action */
+  --edge:transparent; background:var(--sa-accent-soft) !important; border-color:transparent !important; /* the active nav item is a state, not a call to action */
 }
 [data-testid="stSidebar"] button[kind="primary"], [data-testid="stSidebar"] button[kind="primary"] * { color:var(--sa-accent) !important; }
 [data-testid="stSidebar"] button[kind="tertiary"], [data-testid="stSidebar"] button[kind="tertiary"] * { color:var(--sa-ink) !important; }
@@ -390,7 +404,15 @@ div:has(> [role="listbox"]) { background:var(--sa-surface) !important; border:1p
 [class*="st-key-sa_narrow"] { max-width:640px; margin:0 auto; width:100%; }
 .sa-hero h1 { margin:.6rem 0 0 !important; padding:0 !important; font-size:clamp(2.1rem,4.4vw,3.4rem) !important; line-height:1.06 !important; max-width:16ch; }
 .sa-hero .sa-lead { font-size:1.08rem; margin-top:1rem; }
-.sa-preview { box-shadow:0 18px 48px var(--sa-shadow); margin:.4rem 0 1.2rem; }
+/* Hero stage: rendered 3D objects float over the corners of the sample card, on a soft spotlight. */
+.sa-stage { position:relative; padding:6.5rem 0 2.2rem; }
+.sa-stage::before { content:""; position:absolute; inset:-3rem; pointer-events:none;
+  background:radial-gradient(closest-side, color-mix(in srgb, var(--sa-btn) 20%, transparent), transparent); }
+.sa-3d { position:absolute; z-index:1; height:auto; pointer-events:none; animation:sa-float 7s ease-in-out infinite; }
+.sa-3d--camera { width:180px; bottom:calc(100% - 7.6rem); right:8.5rem; }
+@keyframes sa-float { 50% { transform:translateY(-10px) rotate(1.5deg); } }
+.sa-portal-img { display:block; width:100%; max-width:170px; height:auto; margin:0 auto; }
+.sa-preview { box-shadow:0 18px 48px var(--sa-shadow); margin:0; }
 .sa-preview .sa-stat { flex-basis:0; }
 
 /* ── Home motion: one entrance on load; the hero card loops through sample sessions ── */
@@ -432,7 +454,10 @@ div:has(> [role="listbox"]) { background:var(--sa-surface) !important; border:1p
 [data-testid="stVerticalBlock"][data-test-scroll-behavior]:is(.st-key-sa_portal_student, .st-key-sa_portal_teacher):hover { transform:translateY(-2px);
   border-color:color-mix(in srgb, var(--sa-accent) 45%, var(--sa-line-strong)) !important; box-shadow:0 14px 36px var(--sa-shadow); }
 :is(.st-key-sa_portal_student, .st-key-sa_portal_teacher) img { transition:transform .35s ease; }
-:is(.st-key-sa_portal_student, .st-key-sa_portal_teacher):hover img { transform:scale(1.03); }
+:is(.st-key-sa_portal_student, .st-key-sa_portal_teacher):hover img { transform:translateY(-5px) rotate(-2deg) scale(1.05); }
+:is(.st-key-sa_portal_student, .st-key-sa_portal_teacher) button [data-testid="stIconMaterial"] { transition:transform .18s ease; }
+:is(.st-key-sa_portal_student, .st-key-sa_portal_teacher) button:hover [data-testid="stIconMaterial"] { transform:translateX(4px); }
+[data-testid="stDialog"] [role="dialog"] { animation:sa-rise .28s cubic-bezier(.2,.7,.2,1) backwards; }
 
 .sa-brand { display:flex; align-items:center; gap:.9rem; text-decoration:none; }
 .sa-brand img { height:60px; width:60px; border-radius:14px; object-fit:contain; background:#fff; padding:2px; border:1px solid var(--sa-line); }
@@ -457,8 +482,12 @@ div:has(> [role="listbox"]) { background:var(--sa-surface) !important; border:1p
   [data-testid="stButton"] > button, [data-testid="stDownloadButton"] > button { min-height:3rem; }
   [data-testid="stDialog"] [role="dialog"] { width:calc(100vw - 1rem) !important; max-width:calc(100vw - 1rem) !important; margin:.5rem !important; }
   .sa-stat { flex-basis:40%; padding:.8rem .85rem; }
-  .sa-preview, [data-testid="stColumn"]:has(.sa-preview) { display:none; }
+  [data-testid="stColumn"]:has(.sa-stage) { display:none; }
+  .sa-portal-img { max-width:130px; margin:0; }
   .sa-card { padding:1rem; }
+  .sa-brand { gap:.6rem; }
+  .sa-brand img { height:44px; width:44px; border-radius:10px; }
+  .sa-brand span { font-size:1.55rem; }
   .sa-footer { justify-content:center; text-align:center; }
 }
 """
@@ -466,8 +495,6 @@ div:has(> [role="listbox"]) { background:var(--sa-surface) !important; border:1p
 
 def style_base_layout() -> None:
     """Style Streamlit primitives once so screens and dialogs stay cohesive."""
-    # Fonts via a <link> tag (src/ui/theme.py), never @import.
-    load_fonts()
     # Dialogs render outside .stApp, so every ".stApp <x>" rule also covers them.
     css = (
         _CSS.replace(".stApp ", ':is(.stApp, [data-testid="stDialog"]) ')

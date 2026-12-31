@@ -6,12 +6,8 @@ their markup instead of picking their own colours, so a theme switch
 recolours everything at once and text always sits on a background it was
 checked against.
 
-Fonts
------
-Fonts are loaded with a ``<link>`` tag (``load_fonts``), never with a
-CSS ``@import``: ``@import`` inside an injected ``<style>`` block is
-render-blocking and, per audit 48, the old ``@import`` never actually
-loaded the fonts it named.
+Fonts are self-hosted (``static/*.woff2``) and declared in
+``.streamlit/config.toml``.
 """
 
 from __future__ import annotations
@@ -19,33 +15,10 @@ from __future__ import annotations
 import streamlit as st
 
 __all__ = [
-    "FONT_LINK_URL",
-    "FONT_LINK_TAG",
-    "load_fonts",
     "theme_palette",
     "is_dark_theme",
     "css_variables",
 ]
-
-# IBM Plex Sans (UI), IBM Plex Mono (codes, figures, labels), Source Serif 4 (headings).
-FONT_LINK_URL = (
-    "https://fonts.googleapis.com/css2?"
-    "family=IBM+Plex+Sans:wght@400;500;600;700"
-    "&family=IBM+Plex+Mono:wght@500;600"
-    "&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700"
-    "&display=swap"
-)
-FONT_LINK_TAG = (
-    f'<link rel="preconnect" href="https://fonts.googleapis.com">'
-    f'<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
-    f'<link rel="stylesheet" href="{FONT_LINK_URL}">'
-)
-
-
-def load_fonts() -> None:
-    """Emit the font ``<link>`` tags (the browser caches the stylesheet)."""
-    st.html(FONT_LINK_TAG)
-
 
 def is_dark_theme() -> bool:
     """True when the user picked the dark theme (session key ``theme``)."""
@@ -66,8 +39,10 @@ _LIGHT = {
     "line": "#e4dfd1",
     "line_strong": "#c4bca7",
     "accent": "#7d5400",
-    "accent_hover": "#664400",
-    "accent_ink": "#ffffff",
+    "btn": "#f2b632",
+    "btn_hover": "#f8c551",
+    "btn_ink": "#1b1503",
+    "btn_edge": "#a97408",
     "accent_soft": "#f6ead0",
     "ok": "#1f6b4e",
     "ok_soft": "#e3f0e9",
@@ -90,8 +65,10 @@ _DARK = {
     "line": "#26302b",
     "line_strong": "#3b4741",
     "accent": "#f2c14e",
-    "accent_hover": "#f7d06f",
-    "accent_ink": "#1b1503",
+    "btn": "#f2c14e",
+    "btn_hover": "#f7d06f",
+    "btn_ink": "#1b1503",
+    "btn_edge": "#9a7020",
     "accent_soft": "rgba(242,193,78,.13)",
     "ok": "#6fd0a5",
     "ok_soft": "rgba(111,208,165,.13)",

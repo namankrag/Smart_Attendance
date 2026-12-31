@@ -7,10 +7,9 @@ annotated-types==0.8.0
 anyio==4.16.0
     # via
     #   httpx
+    #   httpx2
     #   starlette
     #   streamlit
-authlib==1.6.6
-    # via -r requirements-ui.txt
 argon2-cffi==23.1.0
     # via -r requirements-ui.txt
 argon2-cffi-bindings==26.2.0
@@ -19,6 +18,8 @@ attrs==26.1.0
     # via
     #   jsonschema
     #   referencing
+authlib==1.10.0
+    # via -r requirements-ui.txt
 certifi==2026.11.20
     # via
     #   httpcore
@@ -37,6 +38,7 @@ click==8.5.1
 cryptography==50.0.2
     # via
     #   authlib
+    #   joserfc
     #   pyjwt
 deprecation==2.1.0
     # via
@@ -46,9 +48,16 @@ dlib-bin==19.24.6
     # via -r requirements-ui.txt
 face-recognition-models @ git+https://github.com/ageitgey/face_recognition_models@e67de717267507d1e9246de95692eb8be736ab61
     # via -r requirements-ui.txt
+flatbuffers==25.12.19
+    # via onnxruntime
+fonttools==4.69.1
+    # via fpdf2
+fpdf2==2.9.0
+    # via -r requirements-ui.txt
 h11==0.16.0
     # via
     #   httpcore
+    #   httpcore2
     #   uvicorn
 h2==4.4.1
     # via httpx
@@ -56,6 +65,8 @@ hpack==4.2.0
     # via h2
 httpcore==1.0.9
     # via httpx
+httpcore2==2.18.4
+    # via httpx2
 httpx==0.28.1
     # via
     #   -r requirements-ui.txt
@@ -65,12 +76,15 @@ httpx==0.28.1
     #   supabase
     #   supabase-auth
     #   supabase-functions
+httpx2==2.18.4
+    # via -r requirements-ui.txt
 hyperframe==6.1.0
     # via h2
 idna==3.20
     # via
     #   anyio
     #   httpx
+    #   httpx2
     #   requests
     #   yarl
 itsdangerous==2.2.0
@@ -79,6 +93,8 @@ jinja2==3.1.6
     # via
     #   altair
     #   pydeck
+joserfc==1.8.0
+    # via authlib
 jsonschema==4.26.0
     # via altair
 jsonschema-specifications==2025.9.1
@@ -92,31 +108,39 @@ narwhals==2.29.0
 numpy==1.26.4
     # via
     #   -r requirements-ui.txt
+    #   onnxruntime
     #   pandas
     #   pydeck
-    #   scipy
     #   streamlit
+onnxruntime==1.32.0
+    # via -r requirements-ui.txt
 packaging==26.3
     # via
     #   altair
     #   deprecation
+    #   onnxruntime
     #   streamlit
 pandas==2.3.3
     # via
     #   -r requirements-ui.txt
     #   streamlit
-pillow==10.4.0
+pillow==13.0.0
     # via
     #   -r requirements-ui.txt
+    #   fpdf2
     #   streamlit
 postgrest==2.34.1
     # via supabase
 propcache==0.5.4
     # via yarl
 protobuf==7.36.2
-    # via streamlit
-pyarrow==25.0.0
-    # via streamlit
+    # via
+    #   onnxruntime
+    #   streamlit
+pyarrow==25.0.1
+    # via
+    #   -r requirements-ui.txt
+    #   streamlit
 pycparser==3.12
     # via cffi
 pydantic==2.14.4
@@ -149,8 +173,6 @@ rpds-py==2026.9.1
     # via
     #   jsonschema
     #   referencing
-scipy==1.17.1
-    # via -r requirements-ui.txt
 segno==1.6.6
     # via -r requirements-ui.txt
 setuptools==84.2.1
@@ -167,10 +189,16 @@ supabase-auth==2.34.1
     # via supabase
 supabase-functions==2.34.1
     # via supabase
+truststore==0.10.5
+    # via
+    #   httpcore2
+    #   httpx2
 typing-extensions==4.16.0
     # via
     #   altair
     #   anyio
+    #   authlib
+    #   httpx2
     #   pydantic
     #   pydantic-core
     #   realtime

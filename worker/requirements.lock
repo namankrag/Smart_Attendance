@@ -308,7 +308,7 @@ pandas==3.0.6
     #   pyannote-core
     #   pyannote-database
     #   pyannote-metrics
-pillow==10.4.0
+pillow==13.0.0
     # via
     #   -r worker/requirements.txt
     #   matplotlib

@@ -26,7 +26,6 @@ from worker import queue as queue_sql
 __all__ = ["MemoryJobStore", "PostgresJobStore"]
 
 JOB_TYPES = ("face", "voice")
-TERMINAL = ("done", "failed")
 
 
 class MemoryJobStore:

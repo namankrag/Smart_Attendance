@@ -8,9 +8,7 @@ model load and use in this module is serialised behind ``_DLIB_LOCK``.
 This follows the "limit concurrent execution of compute-intensive code"
 pattern for Streamlit:
 https://dev.to/whitphx/limit-concurrent-execution-of-compute-intensive-code-in-a-streamlit-app-239d
-Serialising costs throughput under concurrent load; that is the safe
-trade-off for Phase 0. (A Phase 2 embedding service would move dlib /
-ONNX inference out of the Streamlit process entirely.)
+The two ONNX models (face finder and encoder) are thread-safe and need no lock.
 
 Liveness honesty
 ----------------
@@ -30,7 +28,6 @@ before it is trusted for any high-stakes decision.
 """
 
 from PIL import Image as PILImage
-from scipy.spatial.distance import cdist
 
 # dlib is the active face backend while students are enrolled with
 # 128-D templates in students.face_embedding. Keep this import defensive
@@ -40,14 +37,18 @@ try:
     import dlib
 except ImportError:  # pragma: no cover - optional for non-face screens
     dlib = None  # type: ignore[assignment]
-import importlib.resources as pkg_res
+import importlib.util
 import logging
+import math
+import os
 import numpy as np
 import streamlit as st
 import threading
+from pathlib import Path
 from typing import List, Dict, Tuple, Any, Optional
 
-from src.database.rest_db import get_all_students, get_student_by_id
+from src.database.rest_db import get_all_students, get_face_templates, get_student_by_id
+from src.ui.uploads import THUMBNAIL_MAX_LONG_EDGE
 
 logger = logging.getLogger(__name__)
 
@@ -61,27 +62,25 @@ FACE_MATCH_DISTANCE_THRESHOLD = 0.38
 # existing student's gallery: a new scan must be very close to the
 # stored template(s) or it is rejected as (probably) someone else's face.
 FACE_GALLERY_MIN_COSINE = 0.85
-
-# Backwards-compatible alias (old name used by existing call sites).
-DISTANCE_THRESHOLD = FACE_MATCH_DISTANCE_THRESHOLD
+# Login and registration photos are searched for a face at this size.
+SINGLE_FACE_MAX_DIM = 640
 
 
 def _resolve_model_path(filename: str) -> str:
-    """Resolve face_recognition_models weight file path cleanly."""
-    try:
-        ref = pkg_res.files("face_recognition_models") / "models" / filename
-        with pkg_res.as_file(ref) as p:
-            return str(p)
-    except Exception:
-        import face_recognition_models as _frm
-        import os
+    """Path of a face_recognition_models weight file.
 
-        return os.path.join(os.path.dirname(_frm.__file__), "models", filename)
+    The package is never imported: it needs ``pkg_resources``, which new
+    setuptools versions no longer have.
+    """
+    spec = importlib.util.find_spec("face_recognition_models")
+    if spec is None or not spec.origin:
+        raise RuntimeError("face_recognition_models is not installed (see requirements-ui.txt).")
+    return str(Path(spec.origin).parent / "models" / filename)
 
 
 @st.cache_resource(show_spinner=False)
 def load_dlib_models():
-    """Load and cache pre-trained HOG detector, landmark predictor, and ResNet feature extractor.
+    """Load and cache the HOG detector and the landmark predictor.
 
     dlib models are not thread-safe, so loading is serialised behind
     ``_DLIB_LOCK``. ``@st.cache_resource`` still applies, so the models
@@ -100,10 +99,132 @@ def load_dlib_models():
         landmark_predictor = dlib.shape_predictor(
             _resolve_model_path("shape_predictor_68_face_landmarks.dat")
         )
-        face_encoder = dlib.face_recognition_model_v1(
-            _resolve_model_path("dlib_face_recognition_resnet_model_v1.dat")
+    return detector, landmark_predictor
+
+
+@st.cache_resource(show_spinner=False)
+def load_onnx_models():
+    """Load and cache the class-photo face finder and the face encoder (models/README.md)."""
+    import onnxruntime
+
+    options = onnxruntime.SessionOptions()
+    # A container sees every core of its host, not its own share of them.
+    options.intra_op_num_threads = min(4, os.cpu_count() or 1)
+    models = Path(__file__).parent / "models"
+    return tuple(
+        onnxruntime.InferenceSession(
+            str(models / name), options, providers=["CPUExecutionProvider"]
         )
-    return detector, landmark_predictor, face_encoder
+        for name in ("face_detection_yunet_2026may.onnx", "dlib_face_encoder.onnx")
+    )
+
+
+def _encode_chips(chips: List[np.ndarray]) -> np.ndarray:
+    """L2-normalised 128-D descriptors of 150x150 RGB face chips."""
+    _, encoder = load_onnx_models()
+    # 32 at a time keeps memory flat however many faces a photo has.
+    descriptors = np.concatenate(
+        [
+            encoder.run(None, {"chips": np.stack(chips[i : i + 32])})[0]
+            for i in range(0, len(chips), 32)
+        ]
+    )
+    return descriptors / np.linalg.norm(descriptors, axis=1, keepdims=True)
+
+
+def _find_faces(rgb: np.ndarray, min_score: float = 0.6) -> List[Tuple[float, ...]]:
+    """YuNet faces as (centre x, centre y, width, height, tilt in radians), best first."""
+    finder, _ = load_onnx_models()
+    height, width = rgb.shape[:2]
+    rows, cols = -(-height // 32) * 32, -(-width // 32) * 32
+    blob = np.zeros((1, 3, rows, cols), np.float32)
+    blob[0, :, :height, :width] = rgb[:, :, ::-1].transpose(2, 0, 1)  # YuNet wants BGR
+    names = [output.name for output in finder.get_outputs()]
+    out = dict(zip(names, finder.run(None, {"input": blob}), strict=True))
+
+    found = []
+    for stride in (8, 16, 32):
+        cls, obj = out[f"cls_{stride}"][0, :, 0], out[f"obj_{stride}"][0, :, 0]
+        score = np.sqrt(np.clip(cls, 0, 1) * np.clip(obj, 0, 1))
+        for k in np.flatnonzero(score >= min_score):
+            row, col = divmod(int(k), cols // stride)
+            box, points = out[f"bbox_{stride}"][0, k], out[f"kps_{stride}"][0, k]
+            tilt = math.atan2(points[3] - points[1], points[2] - points[0])  # eye to eye
+            found.append(
+                (
+                    float(score[k]),
+                    (
+                        float((col + box[0]) * stride),
+                        float((row + box[1]) * stride),
+                        float(np.exp(box[2]) * stride),
+                        float(np.exp(box[3]) * stride),
+                        tilt,
+                    ),
+                )
+            )
+    return _drop_repeats([face for _, face in sorted(found, reverse=True)])
+
+
+def _drop_repeats(faces: List[Tuple[float, ...]]) -> List[Tuple[float, ...]]:
+    """Keep the first of any faces that share most of their area."""
+    kept: List[Tuple[float, ...]] = []
+    for x, y, w, h, tilt in faces:
+        for kx, ky, kw, kh, _ in kept:
+            across = min(x + w / 2, kx + kw / 2) - max(x - w / 2, kx - kw / 2)
+            down = min(y + h / 2, ky + kh / 2) - max(y - h / 2, ky - kh / 2)
+            shared = max(across, 0) * max(down, 0)
+            if shared > 0.3 * (w * h + kw * kh - shared):
+                break
+        else:
+            kept.append((x, y, w, h, tilt))
+    return kept
+
+
+def _class_photo_chips(pil_img: PILImage.Image) -> List[np.ndarray]:
+    """One upright, aligned 150x150 chip per face in a class photo."""
+    detector, landmark_predictor = load_dlib_models()
+    # YuNet misses faces wider than about 300 px; the small copy finds those.
+    small = pil_img.copy()
+    small.thumbnail((512, 512), PILImage.BILINEAR)
+    zoom = pil_img.width / small.width
+    faces = _find_faces(np.asarray(pil_img))
+    faces += [
+        (x * zoom, y * zoom, w * zoom, h * zoom, tilt)
+        for x, y, w, h, tilt in _find_faces(np.asarray(small))
+    ]
+
+    chips = []
+    size, face_px = 200, 100
+    for x, y, _, h, tilt in _drop_repeats(faces):
+        # Cut the face out upright, scaled so that dlib's box is 100 px wide. dlib's
+        # box is 0.847 of YuNet's height and sits 0.038 lower (measured on 281 faces).
+        x, y = x - math.sin(tilt) * 0.038 * h, y + math.cos(tilt) * 0.038 * h
+        scale = 0.847 * h / face_px
+        cos, sin = math.cos(tilt) * scale, math.sin(tilt) * scale
+        half = size / 2
+        patch = np.asarray(
+            pil_img.transform(
+                (size, size),
+                PILImage.Transform.AFFINE,
+                (cos, -sin, x - (cos - sin) * half, sin, cos, y - (sin + cos) * half),
+                PILImage.BICUBIC,
+            )
+        )
+        with _DLIB_LOCK:
+            # Registration used dlib's own box. Using it here too keeps wrong matches
+            # as rare as before; YuNet's box alone gave more of them.
+            boxes = [
+                box
+                for box in detector(patch, 0)
+                if math.hypot(box.center().x - half, box.center().y - half) < 0.4 * face_px
+            ]
+            box = max(
+                boxes,
+                key=lambda b: b.width(),
+                default=dlib.rectangle(50, 50, 150, 150),
+            )
+            chips.append(dlib.get_face_chip(patch, landmark_predictor(patch, box)))
+    return chips
 
 
 def cosine_similarity(a: Any, b: Any) -> float:
@@ -119,17 +240,6 @@ def cosine_similarity(a: Any, b: Any) -> float:
     if na == 0.0 or nb == 0.0:
         return 0.0
     return float(np.clip(float(np.dot(va / na, vb / nb)), -1.0, 1.0))
-
-
-def euclidean_to_cosine(distance: float) -> float:
-    """Convert a Euclidean distance to cosine similarity.
-
-    Only valid for L2-normalised vectors, where
-    ``||a - b||^2 = 2 - 2*cos(a, b)``, i.e. ``cos = 1 - d^2 / 2``.
-    The result is clipped to [-1, 1]. For reference, the default match
-    threshold of 0.38 corresponds to a cosine of ~0.928.
-    """
-    return float(np.clip(1.0 - (float(distance) ** 2) / 2.0, -1.0, 1.0))
 
 
 def _as_embedding_list(embedding: Any) -> List[np.ndarray]:
@@ -201,65 +311,6 @@ def verify_face_1to1(
     return best_distance <= distance_threshold, best_distance, None
 
 
-def find_duplicate_face_owner(
-    query_embedding: Any,
-    all_students_embeddings: Optional[List[Tuple[Any, Any]]] = None,
-    threshold: float = FACE_MATCH_DISTANCE_THRESHOLD,
-) -> Optional[Any]:
-    """Registration duplicate check: is this face already enrolled?
-
-    ``all_students_embeddings`` is a list of ``(student_id, embedding)``
-    pairs, where each embedding is a single 128-D vector or a list of
-    them (one student's stored templates). Returns the ``student_id`` of
-    the first student whose closest template is within ``threshold`` of
-    the query, or ``None`` if no enrolled student matches.
-
-    If ``all_students_embeddings`` is omitted, the gallery is loaded
-    here by paging through ``get_all_students`` (bounded pages, never a
-    whole-table load in one call) — this is the form the student
-    registration screen calls, ``find_duplicate_face_owner(embedding)``.
-
-    Phase 1: a 512-d query (ArcFace/AdaFace, Phase 2 dimensionality)
-    is checked against the pgvector ``match_faces`` RPC instead — the
-    global duplicate-face check runs in SQL over the HNSW index
-    (migrations/004_phase1_pgvector.sql; HNSW paper
-    https://arxiv.org/abs/1603.09320), and a match counts only when
-    its cosine similarity is >= FACE_GALLERY_MIN_COSINE (0.85,
-    provisional — to be calibrated in Phase 2 per ISO/IEC 19795-1).
-    RPC failures propagate (fail closed): a duplicate check that
-    cannot run must not silently report "no duplicate". The legacy
-    128-d path below is unchanged.
-    """
-    query = _normalised(np.asarray(query_embedding, dtype=np.float32).ravel())
-    if query.shape[0] == 512:
-        from src.database.rest_db import match_faces as _rpc_match_faces
-
-        matches = _rpc_match_faces(None, query.tolist(), k=1)
-        if matches:
-            best = matches[0]
-            if float(best.get("cosine_similarity", 0.0)) >= FACE_GALLERY_MIN_COSINE:
-                return best.get("student_id")
-        return None
-    if all_students_embeddings is None:
-        all_students_embeddings = []
-        _offset = 0
-        while True:
-            _page = get_all_students(limit=100, offset=_offset)
-            if not _page:
-                break
-            all_students_embeddings.extend(
-                (s.get("student_id"), s.get("face_embedding")) for s in _page
-            )
-            _offset += len(_page)
-            if len(_page) < 100:
-                break
-    for student_id, embedding in all_students_embeddings:
-        for template in _as_embedding_list(embedding):
-            if float(np.linalg.norm(query - _normalised(template))) <= threshold:
-                return student_id
-    return None
-
-
 def validate_liveness(image_input: Any) -> Tuple[bool, str]:
     """
     HEURISTIC-ONLY passive liveness screening — NOT presentation-attack detection.
@@ -274,7 +325,7 @@ def validate_liveness(image_input: Any) -> Tuple[bool, str]:
     Until then, face login must be treated as a convenience factor, not
     a security boundary — the Student ID + PIN path remains available.
     """
-    detector, _, _ = load_dlib_models()
+    detector, _ = load_dlib_models()
 
     if isinstance(image_input, PILImage.Image):
         pil_img = image_input.convert("RGB")
@@ -284,10 +335,14 @@ def validate_liveness(image_input: Any) -> Tuple[bool, str]:
         return False, "Invalid image format"
 
     img_arr = np.array(pil_img)
+    # Find the face at the size get_face_embeddings uses; a phone photo took over 10 s.
+    small = pil_img.copy()
+    small.thumbnail((SINGLE_FACE_MAX_DIM, SINGLE_FACE_MAX_DIM), PILImage.BILINEAR)
+    small_arr, zoom = np.asarray(small), pil_img.width / small.width
     with _DLIB_LOCK:
-        faces = detector(img_arr, 1)
+        faces = detector(small_arr, 1)
         if len(faces) == 0:
-            faces = detector(img_arr, 2)
+            faces = detector(small_arr, 2)
 
     if len(faces) == 0:
         return False, "No face detected in camera viewport"
@@ -295,15 +350,18 @@ def validate_liveness(image_input: Any) -> Tuple[bool, str]:
     if len(faces) > 1:
         return False, "Multiple faces detected. Ensure only one person is in frame"
 
-    face = faces[0]
+    left, top, right, bottom = (
+        int(edge() * zoom)
+        for edge in (faces[0].left, faces[0].top, faces[0].right, faces[0].bottom)
+    )
     h, w, _ = img_arr.shape
-    margin_x = int((face.right() - face.left()) * 0.1)
-    margin_y = int((face.bottom() - face.top()) * 0.1)
+    margin_x = int((right - left) * 0.1)
+    margin_y = int((bottom - top) * 0.1)
 
-    x1 = max(0, face.left() - margin_x)
-    y1 = max(0, face.top() - margin_y)
-    x2 = min(w, face.right() + margin_x)
-    y2 = min(h, face.bottom() + margin_y)
+    x1 = max(0, left - margin_x)
+    y1 = max(0, top - margin_y)
+    x2 = min(w, right + margin_x)
+    y2 = min(h, bottom + margin_y)
 
     face_crop = img_arr[y1:y2, x1:x2]
     if face_crop.shape[0] < 40 or face_crop.shape[1] < 40:
@@ -351,18 +409,13 @@ def validate_liveness(image_input: Any) -> Tuple[bool, str]:
 def get_face_embeddings(
     image_input: Any, num_jitters: int = 1, is_single_face: bool = False
 ) -> List[np.ndarray]:
-    """
-    High-Precision Adaptive Face Extraction:
-    - Normalizes image resolution to bound memory and HOG compute.
-    - Single-face login: Fast-path upright scan (~50ms).
-    - Classroom group photos: Upright scan + micro-tilt passes (±15°) to capture
-      students leaning or resting heads sideways, deduplicating via descriptor distance (< 0.38).
-    - Descriptors are L2-normalized 128-D vectors.
-    - All dlib detector / landmark / encoder calls run under ``_DLIB_LOCK``
-      (dlib is not thread-safe; see module docstring).
-    """
-    detector, landmark_predictor, face_encoder = load_dlib_models()
+    """L2-normalised 128-D descriptors of the faces in a photo.
 
+    - Class photos: YuNet finds the faces, small and tilted ones included.
+    - Login and registration (``is_single_face``): dlib's HOG detector, as when the
+      stored profiles were made, with an upsampled and a tilted scan as fallback.
+      ``num_jitters`` above 1 averages that many slightly shifted copies.
+    """
     if isinstance(image_input, PILImage.Image):
         pil_img = image_input.convert("RGB")
     elif isinstance(image_input, np.ndarray):
@@ -370,65 +423,40 @@ def get_face_embeddings(
     else:
         return []
 
-    target_max_dim = 640 if is_single_face else 1200
-    orig_w, orig_h = pil_img.size
-    max_dim = max(orig_w, orig_h)
+    target_max_dim = SINGLE_FACE_MAX_DIM if is_single_face else THUMBNAIL_MAX_LONG_EDGE
+    max_dim = max(pil_img.size)
     if max_dim > target_max_dim:
-        ratio = float(target_max_dim) / max_dim
-        pil_img = pil_img.resize((int(orig_w * ratio), int(orig_h * ratio)), PILImage.BILINEAR)
+        ratio = target_max_dim / max_dim
+        pil_img = pil_img.resize(
+            (int(pil_img.width * ratio), int(pil_img.height * ratio)), PILImage.BILINEAR
+        )
 
-    img_arr = np.array(pil_img)
-    all_descriptors: List[np.ndarray] = []
-
-    def _extract_faces(current_arr: np.ndarray, upsample: int = 1) -> int:
-        # dlib calls serialised: detector / predictor / encoder are not thread-safe.
-        with _DLIB_LOCK:
-            rects = detector(current_arr, upsample)
-            extracted = 0
-            for rect in rects:
-                shape = landmark_predictor(current_arr, rect)
-                desc = np.array(
-                    face_encoder.compute_face_descriptor(current_arr, shape, num_jitters),
-                    dtype=np.float32,
-                )
-                norm = np.linalg.norm(desc)
-                if norm > 0:
-                    desc = desc / norm
-
-                # Deduplicate by Euclidean descriptor proximity
-                is_duplicate = False
-                for existing in all_descriptors:
-                    if np.linalg.norm(existing - desc) < FACE_MATCH_DISTANCE_THRESHOLD:
-                        is_duplicate = True
-                        break
-                if not is_duplicate:
-                    all_descriptors.append(desc)
-                    extracted += 1
-        return extracted
-
-    # Pass 1: Primary upright scan
-    _extract_faces(img_arr, upsample=1)
-
-    # For single-face login, if upright worked, return immediately
-    if is_single_face and all_descriptors:
-        return all_descriptors
-
-    # Pass 2: For classroom group photos, run targeted micro-tilts (±15°)
     if not is_single_face:
-        for tilt_angle in (-15, 15):
-            rot = pil_img.rotate(tilt_angle, expand=True, resample=PILImage.BILINEAR)
-            _extract_faces(np.array(rot), upsample=1)
+        chips = _class_photo_chips(pil_img)
+        return list(_encode_chips(chips)) if chips else []
 
-    # Pass 3: Fallback only if NO faces were found anywhere in the image
-    if not all_descriptors:
-        _extract_faces(img_arr, upsample=2)
-        if not all_descriptors:
-            for angle in (-30, 30):
-                rot = pil_img.rotate(angle, expand=True, resample=PILImage.BILINEAR)
-                if _extract_faces(np.array(rot), upsample=1) > 0:
-                    break
-
-    return all_descriptors
+    detector, landmark_predictor = load_dlib_models()
+    for angle, upsample in ((0, 1), (0, 2), (-30, 1), (30, 1)):
+        turned = (
+            pil_img.rotate(angle, expand=True, resample=PILImage.BILINEAR) if angle else pil_img
+        )
+        img_arr = np.array(turned)
+        descriptors = []
+        with _DLIB_LOCK:
+            chips = [
+                dlib.get_face_chip(img_arr, landmark_predictor(img_arr, box))
+                for box in detector(img_arr, upsample)
+            ]
+            if num_jitters > 1:
+                copies = [list(dlib.jitter_image(chip, num_jitters)) for chip in chips]
+            else:
+                copies = [[chip] for chip in chips]
+        for face in copies:
+            mean = _encode_chips(face).mean(axis=0)
+            descriptors.append(mean / np.linalg.norm(mean))
+        if descriptors:
+            return descriptors
+    return []
 
 
 @st.cache_resource(show_spinner=False)
@@ -454,26 +482,18 @@ def invalidate_student_gallery(student_id: Any) -> None:
     _gallery_store().pop(str(student_id), None)
 
 
-def _student_gallery_vectors(student_id: Any) -> List[np.ndarray]:
-    """Normalised 128-d templates for ONE student, cached per student.
-
-    Fetches only that student via ``get_student_by_id`` — never the
-    whole table. This is the only gallery loader the matching path
-    uses; the whole-table paging below exists solely for legacy
-    callers that do not pass a roster.
-    """
-    sid = str(student_id)
+def _load_gallery(student_ids: List[str]) -> Dict[str, List[np.ndarray]]:
+    """Normalised 128-d templates per student; one call fetches all uncached ones."""
     store = _gallery_store()
-    cached = store.get(sid)
-    if cached is not None:
-        return cached
-    student = get_student_by_id(sid)
-    vectors = [
-        _normalised(vec)
-        for vec in _as_embedding_list(student.get("face_embedding") if student else None)
-    ]
-    store[sid] = vectors
-    return vectors
+    gallery = {sid: store[sid] for sid in student_ids if sid in store}
+    missing = [sid for sid in student_ids if sid not in gallery]
+    if missing:
+        for row in get_face_templates(missing):
+            sid = str(row["student_id"])
+            gallery[sid] = store[sid] = [
+                _normalised(vec) for vec in _as_embedding_list(row["face_embedding"])
+            ]
+    return gallery
 
 
 def _fetch_and_build_embeddings_matrix(
@@ -482,9 +502,9 @@ def _fetch_and_build_embeddings_matrix(
     """Build a gallery matrix for the given candidates only (Phase 1).
 
     When ``candidate_ids`` (the enrolled roster of the subject being
-    marked) is given, only those students' templates are fetched, one
-    per-student cached lookup each — no whole-table load, no 5-minute
-    TTL. Without candidates (legacy callers only) it pages through
+    marked) is given, only those students' templates are fetched, and
+    only once per student — no whole-table load, no 5-minute TTL.
+    Without candidates (legacy callers only) it pages through
     ``get_all_students`` as before; that path is kept for backwards
     compatibility and logged, because classroom matching must always
     pass the roster (see :func:`predict_attendance`).
@@ -493,8 +513,8 @@ def _fetch_and_build_embeddings_matrix(
         student_ids = [str(sid) for sid in candidate_ids]
         X_list: List[np.ndarray] = []
         y_list: List[str] = []
-        for sid in student_ids:
-            for vec in _student_gallery_vectors(sid):
+        for sid, vectors in _load_gallery(student_ids).items():
+            for vec in vectors:
                 X_list.append(vec)
                 y_list.append(sid)
         if not X_list:
@@ -701,7 +721,7 @@ def predict_attendance(
         all_sids = sorted(list(candidate_set))
 
     query_matrix = np.vstack(encodings).astype(np.float32)
-    dist_matrix = cdist(query_matrix, X_train, metric="euclidean")
+    dist_matrix = np.linalg.norm(query_matrix[:, None] - X_train[None], axis=2)
 
     min_indices = np.argmin(dist_matrix, axis=1)
     min_distances = dist_matrix[np.arange(len(encodings)), min_indices]
@@ -768,11 +788,11 @@ def predict_attendance_batch(
     if analyzed_photos == 0 and last_error is not None:
         if (
             "PGRST202" in str(last_error)
-            and "get_authorized_student_profile" in str(last_error)
+            and "get_class_face_templates" in str(last_error)
         ):
             raise RuntimeError(
                 "Face analysis cannot load student profiles: apply "
-                "migrations/007_student_self_enrollment.sql to the connected Supabase project, "
+                "migrations/019_class_face_templates.sql to the connected Supabase project, "
                 "then reload the PostgREST schema cache."
             ) from last_error
         raise RuntimeError(

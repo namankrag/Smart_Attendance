@@ -1,154 +1,51 @@
+import hashlib
 import logging
 
 import streamlit as st
 from PIL import Image
-from src.components.dialog_utils import dialog_banner, note
 
-# Phase 2.1: canonical ingest lives in src/ui/uploads.py (2560 px group
-# ingest, SHA-256 of raw bytes, thumbnails only). The helpers below are
-# thin wrappers kept so existing imports keep working.
-from src.ui import uploads as _uploads
+from src.components.dialog_utils import dialog_banner, note
+from src.ui.uploads import IMAGE_FORMATS, thumbnail_image
 
 logger = logging.getLogger(__name__)
 
-# Session storage note: only downscaled copies (thumbnails, max 1024 px
-# on the long edge — see _downscale_for_session) are kept in
-# st.session_state.attendance_images. Full-resolution originals are NOT
-# stored in session state long-term: they would bloat the session,
-# slow reruns, and keep raw biometric-adjacent photos in memory longer
-# than needed. The 2560 px ingest copies the worker needs are kept in
-# the hash-keyed ``attendance_image_bytes`` dict (see
-# _add_images_to_state) and dropped together with the thumbnails.
 
-_SESSION_MAX_DIM = 1024
-
-
-def _hash_bytes(data: bytes) -> str:
-    """SHA-256 hex digest of raw bytes.
-
-    SHA-256 (not MD5): MD5 is broken for collision resistance, so two
-    different photos could share an MD5 and be wrongly treated as
-    duplicates. SHA-256 dedupe is collision-resistant in practice.
-    """
-    return _uploads.sha256_bytes(data)
-
-
-def _get_image_hash(img: Image.Image) -> str:
-    """SHA-256 hash of a PIL image's decoded pixel bytes (fallback path).
-
-    Prefer hashing the raw uploaded file bytes (see _add_images_to_state);
-    this is used when only a PIL image is available (e.g. camera input
-    already converted).
-    """
-    return _hash_bytes(img.tobytes())
-
-
-def _downscale_for_session(img: Image.Image) -> Image.Image:
-    """Return a thumbnail-sized copy for session storage (see module note)."""
-    return _uploads.thumbnail_image(img)
-
-
-def _get_existing_hashes() -> set:
-    """Collect SHA-256 hashes of all currently staged images."""
-    existing = set()
-    if "attendance_images" in st.session_state and isinstance(
-        st.session_state["attendance_images"], list
-    ):
-        for img in st.session_state["attendance_images"]:
-            try:
-                existing.add(_get_image_hash(img))
-            except Exception:
-                pass
-    return existing
-
-
-def _raw_bytes_of(f):
-    """Raw uploaded file bytes, if available, else None.
-
-    Streamlit UploadedFile exposes .getvalue(); generic file-likes are
-    read (and rewound) instead. Returns None when bytes cannot be read.
-    """
-    return _uploads.raw_bytes_of(f)
-
-
-def staged_image_bytes() -> dict:
-    """Hash -> 2560 px ingest bytes for staged photos (worker payloads).
-
-    The worker submits these bytes (never the thumbnails, never the
-    original full-resolution files). Empty when nothing is staged.
-    """
-    store = st.session_state.get("attendance_image_bytes")
-    return dict(store) if isinstance(store, dict) else {}
+def _image_hash(img: Image.Image) -> str:
+    return hashlib.sha256(img.tobytes()).hexdigest()
 
 
 def _add_images_to_state(files) -> int:
-    """Safely convert, deduplicate, and append images to attendance_images.
+    """Append thumbnails of new photos to ``attendance_images``; return how many.
 
-    Dedupe hashes the raw uploaded FILE BYTES (SHA-256) when available,
-    so identical uploads are caught even if they decode differently;
-    only a downscaled thumbnail copy is staged in session state.
+    Only downscaled copies stay in the session: full photos would bloat it
+    and keep raw images of students in memory longer than needed.
     """
-    if "attendance_images" not in st.session_state or not isinstance(
-        st.session_state["attendance_images"], list
-    ):
-        st.session_state["attendance_images"] = []
-    if "attendance_image_bytes" not in st.session_state or not isinstance(
-        st.session_state["attendance_image_bytes"], dict
-    ):
-        st.session_state["attendance_image_bytes"] = {}
-
-    existing_hashes = _get_existing_hashes()
+    images = st.session_state.setdefault("attendance_images", [])
+    seen = {_image_hash(img) for img in images}
     added_count = 0
+    rejected_count = 0
 
     for f in files:
         try:
-            raw = _raw_bytes_of(f)
-            if isinstance(f, Image.Image):
-                img = f.convert("RGB")
-                h_raw = None
-            else:
-                img = Image.open(f).convert("RGB")
-                # Hash the raw file bytes, not the decoded pixels.
-                h_raw = _hash_bytes(raw) if raw else None
-            # Phase 2.1 ingest: downscale to 2560 px long edge for the
-            # worker (back-row faces need the resolution; full-res
-            # phone photos do not help and only cost time/memory).
-            # The ingest copy is keyed by its SHA-256 so a rerun never
-            # repeats detection for the same file.
-            source_bytes = raw if raw is not None else _pil_to_jpeg_bytes(img)
-            ingested = _uploads.process_upload(source_bytes, kind="group")
-            staged = _downscale_for_session(img)
-            # Staged images only retain downscaled pixels, so their
-            # stored hash is a pixel hash; check BOTH hashes so a
-            # re-upload is caught in either domain.
-            h_px = _get_image_hash(staged)
-            if (
-                h_raw in existing_hashes
-                or h_px in existing_hashes
-                or ingested["sha256"] in existing_hashes
-            ):
-                continue
-            st.session_state["attendance_images"].append(staged)
-            st.session_state["attendance_image_bytes"][ingested["sha256"]] = ingested["image_bytes"]
-            existing_hashes.add(h_px)
-            existing_hashes.add(ingested["sha256"])
-            if h_raw:
-                existing_hashes.add(h_raw)
-            added_count += 1
+            staged = thumbnail_image(Image.open(f, formats=IMAGE_FORMATS))
         except Exception:
-            logger.debug("Skipping staged image that failed ingest", exc_info=True)
+            logger.debug("Skipping an unreadable photo", exc_info=True)
+            rejected_count += 1
             continue
+        digest = _image_hash(staged)
+        if digest in seen:
+            continue
+        images.append(staged)
+        seen.add(digest)
+        added_count += 1
 
+    if rejected_count:
+        # Toast, not st.error: every caller reruns next, which would wipe an inline message.
+        st.toast(
+            f"{rejected_count} file(s) skipped: not a readable JPG, PNG or WEBP photo.",
+            icon=":material/error:",
+        )
     return added_count
-
-
-def _pil_to_jpeg_bytes(img: Image.Image) -> bytes:
-    """Encode a PIL image as JPEG bytes (camera-input path, no raw file)."""
-    import io as _io
-
-    buf = _io.BytesIO()
-    img.convert("RGB").save(buf, format="JPEG", quality=88)
-    return buf.getvalue()
 
 
 @st.dialog("Add Classroom Photos", width="large")
@@ -193,7 +90,7 @@ def add_photos_dialog():
             preview_cols = st.columns(min(4, len(uploaded_files)))
             for p_idx, f in enumerate(uploaded_files[:8]):
                 try:
-                    thumb_img = Image.open(f).convert("RGB")
+                    thumb_img = Image.open(f, formats=IMAGE_FORMATS).convert("RGB")
                     with preview_cols[p_idx % len(preview_cols)]:
                         st.image(
                             thumb_img,
@@ -217,7 +114,7 @@ def add_photos_dialog():
                 if added > 0:
                     st.toast(f"Added {added} photo(s) to workspace!")
                 else:
-                    st.info("Selected photo(s) are already staged in your workspace.")
+                    st.toast("No new photos were added.")
                 st.rerun(scope="fragment")
 
     # ── Camera Mode ──

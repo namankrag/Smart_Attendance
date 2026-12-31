@@ -165,7 +165,9 @@ def test_access_summary_never_exposes_pin_hash_or_vectors(pdb):
     blob = json.dumps(summary)
     assert "pin_hash" not in blob
     assert "PLACEHOLDER" not in blob  # the seeded fake hash must not leak
-    assert summary["face_templates"]["count"] == 2
+    assert "0.1, 0.1" not in blob
+    # Two pgvector rows, plus the template that class photos are matched against.
+    assert summary["face_templates"]["count"] == 3
     assert summary["voice_templates"]["count"] == 1
     assert summary["face_templates"]["model_versions"] == ["arcface_r100"]
     assert summary["attendance"]["total_logs"] == 1
@@ -217,34 +219,6 @@ def test_delete_my_biometric_data_is_idempotent(pdb):
     second = priv.delete_my_biometric_data(STUDENT)
     assert second["face_templates_deleted"] == 0
     assert second["voice_templates_deleted"] == 0
-
-
-# ---------------------------------------------------------------------------
-# 5. Breach logging (DPDP Sec. 8(5)-(6)) — counts, never personal data
-# ---------------------------------------------------------------------------
-def test_breach_log_records_counts_not_identities(pdb):
-    details = priv.log_breach_event(
-        breach_id="BR-2026-001",
-        description="Worker host disk imaged by mistake",
-        categories=["face_templates"],
-        affected_student_ids=[STUDENT, STUDENT2],
-        notified_board=False,
-        notified_principals=False,
-    )
-    assert details["affected_count"] == 2
-    assert details["notified_board"] is False
-    audit = _audit_rows(pdb, "security_breach")
-    assert len(audit) == 1
-    blob = json.dumps(audit[0])
-    assert STUDENT not in blob and STUDENT2 not in blob
-    assert "BR-2026-001" in blob
-
-
-def test_breach_log_requires_breach_id_description_categories(pdb):
-    with pytest.raises(ValueError):
-        priv.log_breach_event(breach_id="", description="x", categories=["a"])
-    with pytest.raises(ValueError):
-        priv.log_breach_event(breach_id="B1", description="x", categories=[])
 
 
 def test_audit_never_accepts_forbidden_keys(pdb):
@@ -402,9 +376,9 @@ def test_privacy_notice_text_covers_required_points():
 # ---------------------------------------------------------------------------
 _MEDIA_PATHS = [
     "worker/runner.py", "worker/app.py", "worker/stores.py",
-    "worker/gallery.py", "src/ui/uploads.py", "src/ui/worker_client.py",
-    "src/pipelines/face_pipeline.py", "src/pipelines/voice_pipeline.py",
-    "src/screen/student_screen.py", "src/screen/student_face_dialog.py",
+    "worker/gallery.py", "src/ui/uploads.py",
+    "src/pipelines/face_pipeline.py",
+    "src/screen/student_screen.py", "src/screen/student_auth.py",
     "src/components/dialog_add_photo.py",
 ]
 
@@ -468,18 +442,6 @@ def test_worker_payload_deleted_after_processing_even_on_failure():
     assert store.payloads == {}
 
 
-def test_uploads_process_only_in_memory():
-    from src.ui.uploads import process_upload
-    buf = io.BytesIO()
-    Image.new("RGB", (40, 30), "red").save(buf, format="JPEG")
-    out = process_upload(buf.getvalue(), kind="login")
-    assert out["sha256"]
-    assert out["image_bytes"]
-    # Nothing on disk: the module writes only to BytesIO (covered by
-    # the static scan above); here assert the ingest round-trips bytes.
-    assert Image.open(io.BytesIO(out["image_bytes"])).size[0] <= 720
-
-
 # ---------------------------------------------------------------------------
 # 10. Unenrol confirmation + transactional subject delete (audit 51)
 # ---------------------------------------------------------------------------
@@ -489,7 +451,7 @@ def test_unenrol_requires_confirmation_step():
     assert "Yes, unenroll" in screen
     assert "Keep me enrolled" in screen
     # The unenrol call must only happen inside the confirmation branch.
-    assert screen.count("unenroll_student_to_subject(stud_id, bound_sid)") == 1
+    assert screen.count("leave_subject(bound_sid)") == 1
 
 
 def test_transactional_subject_delete_uses_rpc(monkeypatch, fake_db):
@@ -525,7 +487,10 @@ def test_xsrf_and_cors_protection_on():
     # devcontainer.json has // comments, so check the actual command
     # (comment lines stripped) rather than the prose around it.
     lines = [
-        line for line in (REPO / ".devcontainer/devcontainer.json").read_text(encoding="utf-8").splitlines()
+        line
+        for line in (REPO / ".devcontainer/devcontainer.json")
+        .read_text(encoding="utf-8")
+        .splitlines()
         if not line.strip().startswith("//")
     ]
     devcontainer = "\n".join(lines)
@@ -580,7 +545,7 @@ def test_lockfiles_exist_and_exclude_unused_direct_deps():
     ui_lock = (REPO / "requirements-ui.lock").read_text(encoding="utf-8")
     worker_lock = (REPO / "worker/requirements.lock").read_text(encoding="utf-8")
     assert "argon2-cffi==" in ui_lock
-    assert "scipy==" in ui_lock
+    assert "dlib-bin==" in ui_lock
     assert "httpx==" in ui_lock
     assert "onnxruntime==" in worker_lock
     # scikit-learn / webrtcvad are not direct deps anywhere; no code

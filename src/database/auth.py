@@ -61,8 +61,6 @@ ARGON2_SALT_LEN = 16
 # factor combined with a biometric / device factor and strict rate limiting
 # (see src/database/rate_limit.py). They must never be the sole credential.
 # https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html
-PIN_MIN_LENGTH = 4
-PIN_MAX_LENGTH = 6
 _PIN_RE = re.compile(r"^[0-9]{4,6}$")
 
 # --- bcrypt legacy limit --------------------------------------------------
@@ -211,10 +209,6 @@ def verify_credential(plain: str, stored: str | None) -> tuple[bool, bool]:
 
     # Unrecognised hash format: fail closed, do not guess.
     return False, False
-
-
-# Backwards-compatible alias used by older callers/tests.
-verify_password = verify_credential
 
 
 def needs_rehash(stored: str | None) -> bool:

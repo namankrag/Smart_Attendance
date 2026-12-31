@@ -25,6 +25,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY app.py ./app.py
 COPY src ./src
 COPY img ./img
+COPY static ./static
 COPY .streamlit/config.toml ./.streamlit/config.toml
 COPY scripts/railway_start.py ./scripts/railway_start.py
 

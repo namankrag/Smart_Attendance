@@ -7,10 +7,14 @@
 [server]
 enableXsrfProtection = true
 enableCORS = true
-# Uploads are photos/audio for attendance jobs; 200 MB is the
-# Streamlit default ceiling and is kept (the worker enforces its own
-# smaller max-payload limit).
-maxUploadSize = 200
+# Uploads are photos/audio for attendance jobs. Per file, in MB; matches
+# the worker's max-payload limit.
+maxUploadSize = 25
+# Serves static/ (install manifest and app icons) at /app/static/. Public files only.
+enableStaticServing = true
+# The watcher scans every loaded ML library after each visit and blocked the next page load for
+# 4-6 s. While editing code, run with --server.fileWatcherType auto to get reload-on-save back.
+fileWatcherType = "none"
 
 # The app draws its own light/dark palette (src/ui/theme.py); pinning the
 # base keeps Streamlit's built-in widgets from following the OS theme
@@ -18,3 +22,22 @@ maxUploadSize = 200
 [theme]
 base = "light"
 primaryColor = "#c9971c"  # native widgets (checkbox, slider); brand chalk-yellow
+font = "'IBM Plex Sans', sans-serif"
+headingFont = "'Source Serif 4', Georgia, serif"
+codeFont = "'IBM Plex Mono', monospace"
+
+# Self-hosted latin subsets (SIL Open Font License); variable or single weight.
+[[theme.fontFaces]]
+family = "IBM Plex Sans"
+url = "app/static/plex-sans.woff2"
+weight = "400 700"
+
+[[theme.fontFaces]]
+family = "IBM Plex Mono"
+url = "app/static/plex-mono-600.woff2"
+weight = "500 600"
+
+[[theme.fontFaces]]
+family = "'Source Serif 4'"  # quoted: Streamlit writes it as is, and the digit needs quotes
+url = "app/static/source-serif-600.woff2"
+weight = "600 700"

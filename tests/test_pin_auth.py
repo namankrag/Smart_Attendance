@@ -59,7 +59,7 @@ def test_teacher_password_minimum_enforced_in_db(monkeypatch, fake_db):
     import src.database.db as db
     monkeypatch.setattr(db, "supabase", fake_db)
     with pytest.raises(ValueError):
-        db.create_teacher("u1", "short", "Name")
+        db.request_teacher_account("u1", "short", "Name", auth_user_id="a", email="e@bmsce.ac.in")
 
 
 def test_get_student_for_login_selects_pin_hash(monkeypatch, fake_db):
@@ -84,8 +84,8 @@ def test_create_student_requires_pin(monkeypatch, fake_db):
     import src.database.db as db
     monkeypatch.setattr(db, "supabase", fake_db)
     with pytest.raises((ValueError, TypeError)):
-        db.create_student("New", [0.1]*128, None, pin=None)
+        db.create_student("New", [0.1]*128, pin=None)
     with pytest.raises(ValueError):
-        db.create_student("New", [0.1]*128, None, pin="12")
-    created = db.create_student("New", [0.1]*128, None, pin="1234", usn="1MS21CS099")
+        db.create_student("New", [0.1]*128, pin="12")
+    created = db.create_student("New", [0.1]*128, pin="1234", usn="1MS21CS099")
     assert created and created[0]["pin_hash"].startswith("$argon2id$")

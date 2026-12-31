@@ -16,7 +16,6 @@ from src.ui.data_api import (
     enroll_student_by_usn as _enroll_student_by_usn,
     join_subject_by_code as _join_subject_by_code,
     leave_subject as _leave_subject,
-    lookup_subject_by_join_code as _lookup_subject_by_join_code,
 )
 
 _MODULES = {
@@ -32,7 +31,6 @@ _FUNCTIONS = {
 }
 __all__ = [
     *[name for module in _MODULES.values() for name in module.__all__],
-    "lookup_subject_by_join_code",
     "join_subject_by_code",
     "leave_subject",
     "authenticate_student",
@@ -41,7 +39,6 @@ __all__ = [
 ]
 
 _REMOTE_WRAPPERS = {}
-_LOCAL_ONLY = {"check_pass", "hash_pass", "cosine_similarity"}
 
 
 def __getattr__(name: str):
@@ -58,7 +55,7 @@ def __getattr__(name: str):
 
         @wraps(local)
         def call(*args: Any, **kwargs: Any):
-            if not data_api_url() or name in _LOCAL_ONLY:
+            if not data_api_url():
                 return local(*args, **kwargs)
             result = _call_database(module_name, name, args, kwargs)
             if name == "iter_attendance_csv":
@@ -67,12 +64,6 @@ def __getattr__(name: str):
 
         _REMOTE_WRAPPERS[name] = call
     return _REMOTE_WRAPPERS[name]
-
-
-def lookup_subject_by_join_code(join_code: str):
-    if data_api_url():
-        return _lookup_subject_by_join_code(join_code)
-    return _local_db.get_subject_by_join_code(join_code)
 
 
 def join_subject_by_code(join_code: str):

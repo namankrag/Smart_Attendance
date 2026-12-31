@@ -69,10 +69,13 @@ import binascii
 import json
 import logging
 import time
+from itertools import cycle
 from typing import Any, Dict, Optional
 from uuid import UUID
 
 import streamlit as st
+
+from src.database.config import is_college_email, new_anon_client
 
 logger = logging.getLogger(__name__)
 
@@ -109,7 +112,6 @@ _LOGOUT_PREFIXES = (
     "login_pin_",
     "login_face",
     "modal_face_update",
-    "voice_",
 )
 
 __all__ = [
@@ -118,7 +120,10 @@ __all__ = [
     "SUPABASE_REFRESH_TOKEN_KEY",
     "GOOGLE_ID_TOKEN_KEY",
     "is_google_logged_in",
+    "require_college_account",
     "require_google_login",
+    "take_login_return_route",
+    "switch_account_button",
     "SupabaseNonceMismatchError",
     "require_supabase_auth",
     "get_auth_jwt",
@@ -127,7 +132,6 @@ __all__ = [
     "exchange_google_id_token",
     "refresh_supabase_session",
     "get_authenticated_supabase_client",
-    "get_authenticated_db_client",
     "clear_session_on_logout",
 ]
 
@@ -143,6 +147,39 @@ def is_google_logged_in() -> bool:
     if logged_in is not None:
         return bool(logged_in)
     return bool(getattr(user, "email", None) or getattr(user, "sub", None))
+
+
+# shortcut: kept in this process's memory, so a restart or a second UI replica
+# mid-login lands on the home page; move to the database when the UI is scaled out.
+@st.cache_resource(ttl=600, max_entries=1000, show_spinner=False)
+def _login_return(browser: str) -> Dict[str, Any]:
+    """Mutable slot for the page (and join code) one browser was opening when sent to Google."""
+    return {}
+
+
+def _browser_key() -> Optional[str]:
+    """Stable per-browser key: Streamlit's XSRF token, which it re-masks on every page load."""
+    try:
+        _, mask, masked, _ = st.context.cookies["_streamlit_xsrf"].strip("\"'").split("|")
+        pairs = zip(bytes.fromhex(masked), cycle(bytes.fromhex(mask)))
+        return bytes(a ^ b for a, b in pairs).hex() or None
+    except (KeyError, ValueError):
+        return None
+
+
+def take_login_return_route() -> Optional[str]:
+    """Route to reopen after Google sign-in, once; Streamlit always returns to ``/``.
+
+    Also puts a pending join code back into the new session.
+    """
+    browser = _browser_key()
+    if browser is None or not is_google_logged_in():
+        return None
+    slot = _login_return(browser)
+    join_code = slot.pop("join_code", None)
+    if join_code:
+        st.session_state["_pending_join_code"] = join_code
+    return slot.pop("route", None)
 
 
 def require_google_login() -> Any:
@@ -162,9 +199,39 @@ def require_google_login() -> Any:
                 "in this Streamlit version; upgrade Streamlit and configure "
                 "the Google OIDC provider"
             )
+        browser = _browser_key()
+        if browser:
+            _login_return(browser).update(
+                route=st.session_state.get("_active_route", ""),
+                join_code=st.session_state.get("_pending_join_code"),
+            )
         login("google")
         st.stop()
     return st.user
+
+
+def require_college_account() -> None:
+    """Stop the screen for a Google account outside the college domain.
+
+    The API holds the list of exceptions (EXTRA_STUDENT_EMAILS), so ask it.
+    """
+    from src.ui.data_api import DataApiError, check_session
+
+    if is_college_email(_user_value(st.user, "email")):
+        return
+    try:
+        return check_session()
+    except DataApiError as exc:
+        st.error(str(exc))
+    switch_account_button()
+    st.stop()
+
+
+def switch_account_button() -> None:
+    """Sign out of Google here, so the next sign-in asks which account to use."""
+    if st.button("Use another Google account", key="btn_switch_google"):
+        clear_session_on_logout()
+        st.stop()
 
 
 def get_auth_jwt() -> Optional[str]:
@@ -317,9 +384,7 @@ def exchange_google_id_token(
     if not isinstance(id_token, str) or not id_token.strip():
         raise ValueError("id_token must be a non-empty string")
     if client is None:
-        from src.database.config import supabase as _supabase
-
-        client = _supabase
+        client = new_anon_client()
     credentials = {"provider": "google", "token": id_token.strip()}
     if access_token:
         credentials["access_token"] = access_token
@@ -349,9 +414,7 @@ def refresh_supabase_session(client: Any = None) -> bool:
     if not refresh_token:
         return False
     if client is None:
-        from src.database.config import get_supabase
-
-        client = get_supabase()
+        client = new_anon_client()
     try:
         response = client.auth.refresh_session(refresh_token)
         session = getattr(response, "session", None) or {}
@@ -388,46 +451,12 @@ def get_authenticated_supabase_client(jwt: Optional[str] = None) -> Any:
             "no Supabase Auth JWT is available. Sign in with Google first; "
             "the app must not silently use the anon key for RLS tables."
         )
-    try:
-        url = st.secrets["SUPABASE_URL"]
-        key = st.secrets["SUPABASE_KEY"]
-    except Exception as exc:
-        raise RuntimeError(
-            "Supabase URL/key are not configured in Streamlit secrets"
-        ) from exc
-    from supabase import create_client
-
-    try:
-        from src.database.config import get_client_timeout_seconds
-        from supabase import ClientOptions
-    except Exception:  # pragma: no cover - supabase-py without ClientOptions
-        ClientOptions = None  # type: ignore[assignment]
-        get_client_timeout_seconds = None  # type: ignore[assignment]
-
-    options = None
-    if ClientOptions is not None and get_client_timeout_seconds is not None:
-        timeout = get_client_timeout_seconds()
-        options = ClientOptions(
-            postgrest_client_timeout=timeout,
-            storage_client_timeout=timeout,
-        )
-    client = (
-        create_client(url, key, options=options)
-        if options is not None
-        else create_client(url, key)
-    )
+    client = new_anon_client()
     # supabase-py: PostgRESTClient.auth(token) sets the Authorization
     # header for every PostgREST request. That header is what makes
     # auth.uid() work server-side.
-    postgrest = getattr(client, "postgrest", None)
-    if postgrest is not None and hasattr(postgrest, "auth"):
-        postgrest.auth(token)
+    client.postgrest.auth(token)
     return client
-
-
-def get_authenticated_db_client() -> Any:
-    """Authenticated client for the current Google session (fail closed)."""
-    return get_authenticated_supabase_client()
 
 
 def clear_session_on_logout() -> None:

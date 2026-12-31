@@ -16,18 +16,14 @@ if "pkg_resources" not in sys.modules:
         _pkg_shim.get_distribution = lambda name: type("D", (), {"version": "0.0.0"})()
         sys.modules["pkg_resources"] = _pkg_shim
 
+from src.screen.admin_screen import admin_screen
 from src.screen.home_screen import home_screen
 from src.screen.teacher_screen import teacher_screen
 from src.screen.student_screen import student_screen
 from src.components.dialog_auto_enroll import auto_enroll
 
-# Phase 0 startup schema guard (db agent). Imported defensively: if the
-# db layer has not landed it yet, startup must not crash — the guard is
-# skipped and the missing guard is logged.
-try:
-    from src.database.db import check_pin_schema_guard
-except ImportError:  # pragma: no cover
-    check_pin_schema_guard = None  # type: ignore[assignment]
+from src.database.auth_session import take_login_return_route
+from src.database.db import check_pin_schema_guard
 
 logger = logging.getLogger(__name__)
 
@@ -53,9 +49,6 @@ def _run_startup_schema_guard() -> None:
     secrets (e.g. local tests without a secrets file) skip it instead of
     crashing startup.
     """
-    if check_pin_schema_guard is None:
-        logger.warning("check_pin_schema_guard is unavailable; startup schema guard skipped")
-        return
     try:
         secrets_available = bool(st.secrets)
     except Exception:
@@ -66,7 +59,9 @@ def _run_startup_schema_guard() -> None:
     if not secrets_available:
         return
     try:
-        check_pin_schema_guard()
+        # Once per process: this ran a database query on every page load and click.
+        # A failure raises, is not cached, and is checked again.
+        st.cache_resource(show_spinner=False)(check_pin_schema_guard)()
     except Exception:
         logger.exception("Startup PIN schema guard failed")
         st.error(
@@ -78,8 +73,8 @@ def _run_startup_schema_guard() -> None:
 
 def main():
     # Phase 1: the page icon is the logo only when the file exists; a
-    # missing img/ directory must not crash startup (2026-11-22 finding).
-    _icon_path = BASE_DIR / "img" / "header.png"
+    # missing image must not crash startup (2026-11-22 finding).
+    _icon_path = BASE_DIR / "static" / "logo.png"
     page_icon = str(_icon_path) if _icon_path.is_file() else "🎓"
     st.set_page_config(
         page_title="SmartClass - AI-Powered Attendance Platform",
@@ -118,8 +113,9 @@ def main():
         url_path="teachers",
         visibility="hidden",
     )
+    admin_page = st.Page(admin_screen, title="Admin", url_path="admin", visibility="hidden")
     current_page = st.navigation(
-        [home_page, student_page, teacher_page],
+        [home_page, student_page, teacher_page, admin_page],
         position="hidden",
     )
 
@@ -150,12 +146,28 @@ def main():
         unsafe_allow_html=True,
     )
 
+    # Installable app: Streamlit has no setting for head tags, so add them once.
+    st.html(
+        """<script>
+        if (!document.querySelector('link[rel="manifest"]')) {
+            for (const [rel, file] of [["manifest", "manifest.json"],
+                                       ["apple-touch-icon", "icon-192.png"]]) {
+                const link = document.createElement("link");
+                link.rel = rel;
+                link.href = "/app/static/" + file;
+                document.head.append(link);
+            }
+        }
+        </script>""",
+        unsafe_allow_javascript=True,
+    )
+
     # Keep the current URL and the legacy auth/session routing key in sync.
     # Tracking the previous path lets portal logout and "Go to Home" actions
     # return to the root route, while direct visits to /students or /teachers
     # initialize the matching workspace.
     current_route = current_page.url_path or ""
-    route_workspace = {"students": "student", "teachers": "teacher"}
+    route_workspace = {"students": "student", "teachers": "teacher", "admin": "admin"}
     workspace = route_workspace.get(current_route)
     previous_route = st.session_state.get("_active_route")
     if "login_type" not in st.session_state or current_route != previous_route:
@@ -176,6 +188,12 @@ def main():
         if current_route != "students":
             st.session_state["login_type"] = "student"
             st.switch_page(student_page)
+
+    if not current_route:
+        portal_pages = {"students": student_page, "teachers": teacher_page, "admin": admin_page}
+        return_page = portal_pages.get(take_login_return_route())
+        if return_page:
+            st.switch_page(return_page)
 
     current_page.run()
 

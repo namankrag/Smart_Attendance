@@ -5,7 +5,7 @@ from typing import List, Dict, Any
 import streamlit as st
 
 from src.components.dialog_utils import dialog_banner
-from src.database.timeutil import parse_iso_timestamp
+from src.database.timeutil import to_local
 
 
 def _format_timestamp(value: Any) -> str:
@@ -15,7 +15,7 @@ def _format_timestamp(value: Any) -> str:
     """
     if not value:
         return "Time not recorded"
-    parsed = parse_iso_timestamp(value)
+    parsed = to_local(value)
     if parsed is None:
         return str(value)
     return parsed.strftime("%d %b %Y • %I:%M %p")

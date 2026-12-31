@@ -1,55 +1,28 @@
-"""Teacher roster import (Phase 2 split of ``teacher_screen``).
+"""Teacher roster import: USN parsing and the CSV import UI.
 
-Moved verbatim from ``src/screen/teacher_screen.py`` (Phase 2.1):
-USN parsing, roster-result normalisation, and the CSV import UI.
 The preview table is rendered inside an ``@st.fragment`` (see
 ``src/ui/fragments.py``) so interacting with it reruns only the
-fragment. ``teacher_screen`` re-exports everything here.
+fragment.
 """
 
 import logging
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List
 
 import pandas as pd
 import streamlit as st
 
-from src.database.rest_db import enroll_student_by_usn, enroll_student_to_subject
+from src.database.rest_db import enroll_student_by_usn
 from src.ui.fragments import records_table_fragment
 
-try:
-    from src.database.rest_db import get_enrolled_students  # noqa: F401  (re-exported for callers)
-except ImportError:  # pragma: no cover
-    get_enrolled_students = None  # type: ignore[assignment]
 
-try:
-    from src.database.roster import parse_roster_csv
-except ImportError:  # pragma: no cover - roster module has not landed yet
-    parse_roster_csv = None  # type: ignore[assignment]
+from src.database.roster import parse_roster_csv
 
 logger = logging.getLogger(__name__)
 
 
-def _row_usn(row: Dict[str, Any]) -> Optional[str]:
-    """USN from a parsed roster row, tolerating header casing variants."""
-    lowered = {str(k).strip().lower(): v for k, v in row.items()}
-    for key in ("usn", "student_usn", "university_seat_number", "student_id_or_usn"):
-        value = lowered.get(key)
-        if value:
-            return str(value).strip()
-    return None
-
-
-def _parse_roster_result(result: Any) -> Tuple[List[Dict[str, Any]], List[str]]:
-    """Normalise parse_roster_csv output: (rows, errors) tuple or a dict
-    with ``rows`` / ``errors`` keys, or a bare list of rows."""
-    if isinstance(result, tuple) and len(result) == 2:
-        rows, errors = result
-        return list(rows or []), [str(e) for e in (errors or [])]
-    if isinstance(result, dict):
-        return list(result.get("rows") or []), [str(e) for e in (result.get("errors") or [])]
-    if isinstance(result, list):
-        return list(result), []
-    return [], ["Unexpected roster parse result."]
+def subject_label(subject: Dict[str, Any]) -> str:
+    """Menu text for a subject. Sections share a name and code, so it names the section."""
+    return f"{subject['name']} ({subject['subject_code']}, section {subject['section']})"
 
 
 def _roster_import_ui(teacher_id: Any, subjects: List[Dict[str, Any]]) -> None:
@@ -62,9 +35,9 @@ def _roster_import_ui(teacher_id: Any, subjects: List[Dict[str, Any]]) -> None:
             "Upload a class roster CSV to enroll students in bulk. "
             "Rows are only shown for review until you approve the import below."
         )
-        sub_opts = {f"{s['name']} ({s['subject_code']})": s["subject_id"] for s in subjects}
+        sub_opts = {subject_label(s): s["subject_id"] for s in subjects}
         sub_codes = {
-            f"{s['name']} ({s['subject_code']})": str(s.get("subject_code", "")).strip().upper()
+            subject_label(s): str(s.get("subject_code", "")).strip().upper()
             for s in subjects
         }
         roster_label = st.selectbox(
@@ -74,26 +47,25 @@ def _roster_import_ui(teacher_id: Any, subjects: List[Dict[str, Any]]) -> None:
             "Roster CSV",
             type=["csv"],
             key="roster_csv_upload",
-            help="CSV with a USN column (and optionally a name column).",
+            help="CSV with the columns usn, name and subject_code.",
         )
         if roster_file is None:
-            return
-        if parse_roster_csv is None:
-            logger.error("parse_roster_csv is unavailable")
-            st.error("Roster import is not available yet. Please try again later.")
             return
         try:
             # parse_roster_csv takes bytes/str, not an UploadedFile:
             # pass raw bytes first (live UploadedFile has .getvalue()).
-            parsed = parse_roster_csv(roster_file.getvalue())
+            rows = parse_roster_csv(roster_file.getvalue())
+        except UnicodeDecodeError:
+            st.error("Save the file as “CSV UTF-8” and upload it again.")
+            return
+        except ValueError as exc:  # names the row to fix
+            st.error(str(exc))
+            return
         except Exception:
             logger.exception("Roster CSV parsing failed")
             st.error("Could not parse the roster CSV. Please check the file and try again.")
             return
-        rows, errors = _parse_roster_result(parsed)
         st.info(f"Parsed {len(rows)} roster row(s).")
-        for err in errors:
-            st.warning(err)
         if rows:
             records_table_fragment(pd.DataFrame(rows).head(10))
             if len(rows) > 10:
@@ -117,39 +89,22 @@ def _roster_import_ui(teacher_id: Any, subjects: List[Dict[str, Any]]) -> None:
                 try:
                     # Roster rows are usn, name, subject_code: a row naming
                     # a different subject must not be enrolled here.
-                    row_code = (
-                        str(row.get("subject_code") or row.get("Subject_Code") or "")
-                        .strip()
-                        .upper()
-                    )
-                    if row_code and expected_code and row_code != expected_code:
+                    if row["subject_code"] != expected_code:
                         failed += 1
-                        continue
-                    student_id = (
-                        row.get("student_id")
-                        if isinstance(row.get("student_id"), str)
-                        and len(str(row.get("student_id"))) >= 32
-                        else None
-                    )
-                    usn = _row_usn(row)
-                    if student_id is None:
-                        if not usn:
-                            failed += 1
-                            continue
-                        enrollment = enroll_student_by_usn(subject_id, usn)
-                        if not enrollment:
-                            failed += 1
-                            continue
+                    elif enroll_student_by_usn(subject_id, row["usn"]):
+                        imported += 1
                     else:
-                        enroll_student_to_subject(student_id, subject_id)
-                    imported += 1
+                        failed += 1
                 except Exception:
                     logger.exception("Roster import failed for a row")
                     failed += 1
-            st.success(f"Imported {imported} student(s) into the subject.")
+            # Toasts, because the rerun that updates the counts clears other messages.
+            st.toast(f"Imported {imported} student(s) into the subject.")
             if failed:
-                st.warning(
-                    f"{failed} row(s) could not be imported (unknown USN or an error). Check the ro"
-                        f"ster and try again."
+                st.toast(
+                    f"{failed} row(s) could not be imported (unknown USN, another subject, or "
+                    "an error). Check the roster and try again.",
+                    icon=":material/error:",
+                    duration="infinite",
                 )
             st.rerun()

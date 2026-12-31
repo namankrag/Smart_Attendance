@@ -16,29 +16,18 @@ import streamlit as st
 
 from src.components.dialog_utils import dialog_banner
 
-try:
-    from src.database.rest_db import get_subject_join_code
-except ImportError:  # pragma: no cover - db agent has not landed yet
-    get_subject_join_code = None  # type: ignore[assignment]
+from src.database.rest_db import get_subject_join_code
 
 logger = logging.getLogger(__name__)
 
 
 @st.dialog("Share Class Link", width="large")
 def share_subject(sub_name: str, sub_code: str, join_code: str | None = None, subject_id=None):
-    # Resolve the join code if the caller did not pass it. The db function
-    # is assumed to be get_subject_join_code(subject_id) (db agent to
-    # confirm); if it cannot be resolved, do not fall back to the
-    # subject_code — show that the join code is unavailable instead.
-    if not join_code and subject_id is not None and get_subject_join_code is not None:
+    # Resolve the join code if the caller did not pass it. If that fails, do
+    # not fall back to the subject_code: show that the code is unavailable.
+    if not join_code and subject_id is not None:
         try:
             join_code = get_subject_join_code(subject_id)
-        except TypeError:
-            try:
-                join_code = get_subject_join_code(sub_code)
-            except Exception:
-                logger.exception("get_subject_join_code failed")
-                join_code = None
         except Exception:
             logger.exception("get_subject_join_code failed")
             join_code = None

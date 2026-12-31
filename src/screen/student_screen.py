@@ -22,149 +22,62 @@ from typing import Any, Dict, List
 import streamlit as st
 from PIL import Image
 
-from src.ui.base_layout import style_base_layout, style_bg_dashboard
-from src.components.header import header_dashboard, portal_topbar, theme_toggle
+from src.components.dialog_enroll import enroll_dialog
+from src.components.dialog_reset_credential import forgot_credential_button
+from src.components.dialog_student_attendance import student_attendance_history
 from src.components.footer import footer_dashboard
+from src.components.header import header_dashboard, portal_topbar, theme_toggle
+from src.components.subject_card import subject_card
+from src.database.auth import hash_pin, verify_credential
+from src.database.auth_session import (
+    SupabaseNonceMismatchError,
+    require_college_account,
+    require_google_login,
+    require_supabase_auth,
+)
+from src.database.logging_utils import log_exception
+from src.database.privacy import is_under_18
+from src.database.rest_db import (
+    GRIEVANCE_CONTACT,
+    PRIVACY_NOTICE_TEXT,
+    authenticate_student,
+    create_student,
+    delete_my_biometric_data,
+    get_access_summary,
+    get_student_attendance,
+    get_student_for_login,
+    get_student_subjects,
+    is_face_registered,
+    leave_subject,
+    record_consent,
+    update_student_pin_hash,
+    withdraw_consent,
+)
+from src.database.timeutil import format_iso_timestamp, parse_iso_timestamp
+from src.low_attendance import classes_needed_for_target
 from src.pipelines.face_pipeline import (
+    FACE_MATCH_DISTANCE_THRESHOLD,
     get_face_embeddings,
     train_classifier,
     validate_liveness,
 )
-from src.database.rest_db import (
-    authenticate_student,
-    create_student,
-    get_student_subjects,
-    get_student_attendance,
-)
-from src.database.rest_db import leave_subject
-from src.ui.data_api import DataApiError, data_api_url
-
-# --- Phase 0 collaborators (provided by the db / pipeline agents) --------
-# Imported defensively: if any of these is not present yet, the handlers
-# below fail closed (generic error, no login) instead of falling back to
-# an insecure path. Do NOT replace these with a local stub.
-try:
-    from src.database.rest_db import (
-        get_student_for_login,
-        check_login_allowed,
-        record_login_attempt,
-    )
-except ImportError:  # pragma: no cover - db agent has not landed yet
-    get_student_for_login = None  # type: ignore[assignment]
-    check_login_allowed = None  # type: ignore[assignment]
-    record_login_attempt = None  # type: ignore[assignment]
-
-try:
-    from src.database.auth import verify_credential, validate_pin, hash_pin
-except ImportError:  # pragma: no cover - auth module has not landed yet
-    verify_credential = None  # type: ignore[assignment]
-    validate_pin = None  # type: ignore[assignment]
-    hash_pin = None  # type: ignore[assignment]
-
-try:
-    # Phase 1 rehash write-back helper (db agent).
-    from src.database.rest_db import update_student_pin_hash
-except ImportError:  # pragma: no cover
-    update_student_pin_hash = None  # type: ignore[assignment]
-
-try:
-    # Phase 1 Google-first gate (auth_session agent).
-    from src.database.auth_session import (
-        SupabaseNonceMismatchError,
-        require_google_login,
-        require_supabase_auth,
-    )
-except ImportError:  # pragma: no cover
-    require_google_login = None  # type: ignore[assignment]
-    require_supabase_auth = None  # type: ignore[assignment]
-    SupabaseNonceMismatchError = RuntimeError  # type: ignore[assignment,misc]
-
-# Phase 1: one shared ISO-parsing helper (never crashes on bad input).
-# Kept deliberately even though unused here: test_student_screen_uses_shared_parser
-# guards that this screen imports the shared parser instead of datetime.fromisoformat.
-from src.database.timeutil import parse_iso_timestamp  # noqa: F401
-# Phase 1: structured server-side error logging with correlation IDs.
-from src.database.logging_utils import log_exception
-
-try:
-    # Preferred name for the 1:1 check (pipeline agent).
-    from src.pipelines.face_pipeline import predict_one_to_one
-except ImportError:  # pragma: no cover
-    predict_one_to_one = None  # type: ignore[assignment]
-
-try:
-    # Fallback name for the same 1:1 check — use only if
-    # predict_one_to_one is unavailable.
-    from src.pipelines.face_pipeline import verify_face_1to1
-except ImportError:  # pragma: no cover
-    verify_face_1to1 = None  # type: ignore[assignment]
-
-try:
-    from src.pipelines.face_pipeline import find_duplicate_face_owner
-except ImportError:  # pragma: no cover
-    try:
-        from src.database.rest_db import find_duplicate_face_owner  # type: ignore[assignment]
-    except ImportError:
-        find_duplicate_face_owner = None  # type: ignore[assignment]
-
-try:
-    # Phase 3 privacy helpers (DPDP Act 2023): consent recording,
-    # under-18 parental-consent gate, access summary, withdrawal and
-    # "Delete My Biometric Data". Imported defensively: if the module
-    # is unavailable the privacy UI degrades to an error message
-    # instead of silently enrolling without consent.
-    from src.database.rest_db import (
-        PRIVACY_NOTICE_TEXT,
-        PRIVACY_NOTICE_VERSION,
-        GRIEVANCE_CONTACT,
-        record_consent,
-        require_biometric_enrolment_allowed,
-        is_under_18,
-        get_access_summary,
-        withdraw_consent,
-        delete_my_biometric_data,
-    )
-except ImportError:  # pragma: no cover - privacy module not present
-    PRIVACY_NOTICE_TEXT = ""
-    PRIVACY_NOTICE_VERSION = "unknown"
-    GRIEVANCE_CONTACT = {"email": "", "response_within_days": 90}
-    record_consent = None  # type: ignore[assignment]
-    require_biometric_enrolment_allowed = None  # type: ignore[assignment]
-    is_under_18 = None  # type: ignore[assignment]
-    get_access_summary = None  # type: ignore[assignment]
-    withdraw_consent = None  # type: ignore[assignment]
-    delete_my_biometric_data = None  # type: ignore[assignment]
-
-from src.components.dialog_enroll import enroll_dialog
-from src.components.subject_card import subject_card
-from src.components.dialog_student_attendance import student_attendance_history
-
-logger = logging.getLogger(__name__)
-
-try:
-    from src.pipelines.voice_pipeline import get_voice_embedding
-except ImportError:  # pragma: no cover - voice pipeline not available
-    get_voice_embedding = None  # type: ignore[assignment]
-
-# Phase 2 split: auth/session helpers live in student_auth.py and remain
-# re-exported here so existing imports keep working.
-from src.screen.student_auth import (  # noqa: E402, F401
-    FACE_UPDATE_REAUTH_KEY,
+from src.screen.student_auth import (
     GENERIC_LOCKOUT_ERROR,
     GENERIC_LOGIN_ERROR,
     LIVENESS_NOTE,
     REG_VALIDATED_FRAME_KEY,
-    _find_duplicate_owner,
     _login_allowed,
-    _lookup_student_for_login,
-    _parse_ts,
     _record_login_attempt,
     _set_student_session,
     _validate_pin,
     _verify_face_1to1,
-    _verify_pin,
     clear_student_session,
 )
+from src.ui.base_layout import style_base_layout, style_bg_dashboard
+from src.ui.data_api import DataApiError, data_api_url
+from src.ui.uploads import IMAGE_FORMATS
+
+logger = logging.getLogger(__name__)
 
 
 def _dob_from_parts(day, month, year, today: date):
@@ -193,17 +106,6 @@ def _log_session_timestamp(log: Dict[str, Any]) -> Any:
     return log.get("timestamp")
 
 
-def _classes_needed_for_target(present: int, total: int, target_percent: int) -> int:
-    """Minimum consecutive attended classes needed to reach a target rate."""
-    if total <= 0:
-        return 1
-    deficit = target_percent * total - 100 * present
-    if deficit <= 0:
-        return 0
-    denominator = 100 - target_percent
-    return (deficit + denominator - 1) // denominator
-
-
 def student_dashboard():
     stud_data = st.session_state.student_data
     stud_id = stud_data["student_id"]
@@ -229,7 +131,8 @@ def student_dashboard():
             key="sidebar_logout",
         ):
             clear_student_session()
-            st.rerun()
+            # Not st.rerun(): it can drop the message that ends the Google login.
+            st.stop()
         theme_toggle("sidebar_student")
 
     c1, c2 = st.columns([2, 1], vertical_alignment="bottom")
@@ -259,6 +162,7 @@ def student_dashboard():
         except Exception:
             logger.exception("Failed to load student dashboard data")
             st.error("Could not load your subjects. Please try again.")
+            _privacy_section(stud_id)
             footer_dashboard()
             return
 
@@ -269,6 +173,7 @@ def student_dashboard():
             '<p class="sa-empty__text">Ask your teacher for the join code, then use '
             "<b>Enroll in subject</b> above.</p></div>"
         )
+        _privacy_section(stud_id)
         footer_dashboard()
         return
 
@@ -289,7 +194,7 @@ def student_dashboard():
 
         # Keep saved records from an earlier enrollment, but only count
         # sessions without a saved record during the current enrollment.
-        enrolled_at = _parse_ts(item.get("enrolled_at"))
+        enrolled_at = parse_iso_timestamp(item.get("enrolled_at"))
         all_session_timestamps = list(sub.get("session_timestamps", []))
         all_user_logs = logs_by_subject.get(sid, [])
 
@@ -301,14 +206,14 @@ def student_dashboard():
         else:
             for log in all_user_logs:
                 log_session_at = _log_session_timestamp(log)
-                log_session_date = _parse_ts(log_session_at)
+                log_session_date = parse_iso_timestamp(log_session_at)
                 if log_session_date is not None and log_session_date < enrolled_at:
                     history_logs.append(log)
                 else:
                     current_logs.append(log)
             current_session_timestamps = [
                 ts for ts in all_session_timestamps
-                if (_parse_ts(ts) or enrolled_at) >= enrolled_at
+                if (parse_iso_timestamp(ts) or enrolled_at) >= enrolled_at
             ]
 
         history_session_keys = {
@@ -333,8 +238,8 @@ def student_dashboard():
             if total_classes
             else None
         )
-        classes_to_75 = _classes_needed_for_target(attended_classes, total_classes, 75)
-        classes_to_85 = _classes_needed_for_target(attended_classes, total_classes, 85)
+        classes_to_75 = classes_needed_for_target(attended_classes, total_classes, 75)
+        classes_to_85 = classes_needed_for_target(attended_classes, total_classes, 85)
 
         def target_stat(target: int, needed: int):
             if needed == 0:
@@ -453,6 +358,11 @@ def student_dashboard():
                 footer_callback=unenrolled,
             )
 
+    _privacy_section(stud_id)
+    footer_dashboard()
+
+
+def _privacy_section(stud_id: str) -> None:
     # --- Phase 3: My data & privacy (DPDP Act Sec. 11/12/13) -----------
     # Access summary, correction, consent withdrawal and "Delete My
     # Biometric Data" self-service. Attendance logs are NOT deleted
@@ -465,81 +375,99 @@ def student_dashboard():
         "consent, or delete your face/voice templates at any time. "
         "Deleting your templates does not delete your attendance record."
     )
-    if get_access_summary is None:
-        st.warning("Privacy tools are unavailable right now. Please ask your teacher.")
-    else:
-        try:
-            summary = get_access_summary(stud_id)
-        except Exception:
-            logger.exception("Access summary failed for student %s", stud_id)
-            st.error("Could not load your data summary. Please try again.")
-            summary = None
-        if summary is not None:
-            facts = [
-                ("Name", summary["student"].get("name", "")),
-                ("USN", summary["student"].get("usn", "")),
-                ("Face templates", f"{summary['face_templates']['count']} stored"),
-                ("Voice templates", f"{summary['voice_templates']['count']} stored"),
-                ("Attendance records", summary["attendance"]["total_logs"]),
-            ]
-            consent = summary.get("consent")
-            if consent:
-                facts.append((
-                    "Biometric consent",
-                    f"{'Given' if consent.get('granted') else 'Withdrawn'} "
-                    f"(notice v{consent.get('notice_version')}, {consent.get('granted_at')})",
-                ))
-            st.html(
-                '<div class="sa-list">'
-                + "".join(
-                    f'<div class="sa-row"><div class="sa-row__main sa-row__sub">'
-                    f"{html.escape(label)}</div><div>{html.escape(str(value))}</div></div>"
-                    for label, value in facts
+    stored = st.expander("What we store about you", key="privacy_summary", on_change="rerun")
+    if stored.open:  # five database reads, so only when asked for
+        with stored:
+            _stored_data(stud_id)
+    with st.expander("Privacy notice"):
+        st.write(PRIVACY_NOTICE_TEXT)
+    st.caption(
+        "Questions or complaints? Contact the grievance officer: "
+        f"{html.escape(str(GRIEVANCE_CONTACT.get('email', '')))} "
+        f"(reply within {GRIEVANCE_CONTACT.get('response_within_days', 90)} days)."
+    )
+    col_wd, col_del = st.columns(2)
+    with col_wd:
+        if st.button("Withdraw biometric consent", key="privacy_withdraw_consent"):
+            try:
+                withdraw_consent(stud_id)
+                delete_my_biometric_data(stud_id, reason="consent_withdrawn")
+                # Class photos are matched against a copy kept in memory.
+                train_classifier(stud_id)
+                st.toast("Consent withdrawn. Your face and voice templates are deleted.")
+                st.rerun()
+            except Exception:
+                logger.exception("Consent withdrawal failed for student %s", stud_id)
+                st.error("Could not withdraw consent. Please try again.")
+    with col_del:
+        if st.button(
+            "Delete My Biometric Data", type="primary", key="privacy_delete_biometrics"
+        ):
+            try:
+                delete_my_biometric_data(stud_id)
+                train_classifier(stud_id)
+                st.toast(
+                    "Your face and voice templates are deleted. "
+                    "You can still attend with your PIN or manual marking."
                 )
-                + "</div>"
-            )
-            with st.expander("Privacy notice"):
-                st.write(PRIVACY_NOTICE_TEXT)
-            st.caption(
-                "Questions or complaints? Contact the grievance officer: "
-                f"{html.escape(str(GRIEVANCE_CONTACT.get('email', '')))} "
-                f"(reply within {GRIEVANCE_CONTACT.get('response_within_days', 90)} days)."
-            )
-            col_wd, col_del = st.columns(2)
-            with col_wd:
-                if st.button("Withdraw biometric consent", key="privacy_withdraw_consent"):
-                    if withdraw_consent is None:
-                        st.error("Consent withdrawal is unavailable right now.")
-                    else:
-                        try:
-                            withdraw_consent(stud_id)
-                            st.success(
-                                "Consent withdrawn. Your templates will be deleted — "
-                                "use 'Delete My Biometric Data' to delete them now."
-                            )
-                        except Exception:
-                            logger.exception("Consent withdrawal failed for student %s", stud_id)
-                            st.error("Could not withdraw consent. Please try again.")
-            with col_del:
-                if st.button(
-                    "Delete My Biometric Data", type="primary", key="privacy_delete_biometrics"
-                ):
-                    if delete_my_biometric_data is None:
-                        st.error("Biometric deletion is unavailable right now.")
-                    else:
-                        try:
-                            result = delete_my_biometric_data(stud_id)
-                            st.success(
-                                f"Deleted {result['face_templates_deleted']} face template(s) "
-                                f"and {result['voice_templates_deleted']} voice template(s). "
-                                "You can still attend with your PIN or manual marking."
-                            )
-                            st.rerun()
-                        except Exception:
-                            logger.exception("Biometric deletion failed for student %s", stud_id)
-                            st.error("Could not delete your biometric data. Please try again.")
+                st.rerun()
+            except Exception:
+                logger.exception("Biometric deletion failed for student %s", stud_id)
+                st.error("Could not delete your biometric data. Please try again.")
 
-    footer_dashboard()
+
+def _stored_data(stud_id: str) -> None:
+    try:
+        summary = get_access_summary(stud_id)
+    except Exception:
+        logger.exception("Access summary failed for student %s", stud_id)
+        st.error("Could not load your data summary. Please try again.")
+        return
+    facts = [
+        ("Name", summary["student"].get("name", "")),
+        ("USN", summary["student"].get("usn", "")),
+        ("Face templates", f"{summary['face_templates']['count']} stored"),
+        ("Voice templates", f"{summary['voice_templates']['count']} stored"),
+        ("Attendance records", summary["attendance"]["total_logs"]),
+    ]
+    consent = summary.get("consent")
+    if consent:
+        facts.append((
+            "Biometric consent",
+            f"{'Given' if consent.get('granted') else 'Withdrawn'} "
+            f"(notice v{consent.get('notice_version')}, "
+            f"{format_iso_timestamp(consent.get('granted_at'))})",
+        ))
+    st.html(
+        '<div class="sa-list">'
+        + "".join(
+            f'<div class="sa-row"><div class="sa-row__main sa-row__sub">'
+            f"{html.escape(label)}</div><div>{html.escape(str(value))}</div></div>"
+            for label, value in facts
+        )
+        + "</div>"
+    )
+
+
+def _create_profile(name: str, face_embedding: Any, usn: str, pin: str):
+    """Create the account and return it, or say why not and return ``None``."""
+    try:
+        return create_student(name, face_embedding, pin=pin, usn=usn)[0]
+    except (DataApiError, ValueError) as exc:  # such as a USN that is already taken
+        logger.warning("Student registration refused: %s", exc)
+        st.error(str(exc))
+    except Exception:
+        logger.exception("Student registration failed")
+        st.error("Could not create your profile. Please try again.")
+
+
+def _register_pin_only(name: str, usn: str, pin: str) -> None:
+    """Create an account without a face template and sign in."""
+    student = _create_profile(name, None, usn, pin)
+    if student:
+        _set_student_session(student)
+        st.toast("Profile created (PIN-only).")
+        st.rerun()
 
 
 def _handle_pin_login(identifier: str, pin: str) -> None:
@@ -582,7 +510,7 @@ def _handle_pin_login(identifier: str, pin: str) -> None:
         st.error(GENERIC_LOCKOUT_ERROR)
         return
     try:
-        found = _lookup_student_for_login(identifier)
+        found = get_student_for_login(identifier)
     except Exception:
         logger.exception("Student login lookup failed")
         st.error(GENERIC_LOGIN_ERROR)
@@ -599,7 +527,7 @@ def _handle_pin_login(identifier: str, pin: str) -> None:
         st.error(GENERIC_LOGIN_ERROR)
         return
     try:
-        ok, needs_rehash = _verify_pin(pin, pin_hash)
+        ok, needs_rehash = verify_credential(pin, pin_hash)
     except Exception:
         logger.exception("PIN verification failed")
         _record_login_attempt(identifier, False, "pin")
@@ -617,10 +545,7 @@ def _handle_pin_login(identifier: str, pin: str) -> None:
         # stored, migrating legacy bcrypt hashes exactly once. A failed
         # write is logged and never blocks the login.
         try:
-            if update_student_pin_hash is not None and hash_pin is not None:
-                update_student_pin_hash(str(found["student_id"]), hash_pin(pin))
-            else:
-                logger.warning("Rehash helper unavailable; PIN hash not upgraded")
+            update_student_pin_hash(str(found["student_id"]), hash_pin(pin))
         except Exception:
             logger.exception("PIN rehash write-back failed for student %s", identifier)
     _set_student_session(found)
@@ -632,14 +557,7 @@ def student_screen():
     # Phase 1 Google-first (Option A): Google sign-in precedes any
     # USN + face/PIN step. Without a Google session this redirects to
     # st.login and stops; the screen body never runs logged-out.
-    if require_google_login is None:
-        logger.error("require_google_login is unavailable; refusing student screen")
-        st.error("Sign-in is unavailable right now. Please try again later.")
-        return
     require_google_login()
-    if require_supabase_auth is None:
-        st.error("Database sign-in is unavailable right now. Please try again later.")
-        return
     try:
         require_supabase_auth()
     except SupabaseNonceMismatchError as exc:
@@ -656,6 +574,7 @@ def student_screen():
 
     style_bg_dashboard()
     style_base_layout()
+    require_college_account()
 
     if "student_data" in st.session_state:
         student_dashboard()
@@ -733,7 +652,7 @@ def student_screen():
                     width="stretch",
                     key="btn_verify_face_login",
                 ):
-                    img = Image.open(photo_src).convert("RGB")
+                    img = Image.open(photo_src, formats=IMAGE_FORMATS).convert("RGB")
                     with st.spinner("Verifying live presence & biometric signature..."):
                         is_live, liveness_msg = validate_liveness(img)
                         if not is_live:
@@ -749,7 +668,7 @@ def student_screen():
                                     st.error(GENERIC_LOCKOUT_ERROR)
                                 else:
                                     try:
-                                        claimed = _lookup_student_for_login(identifier)
+                                        claimed = get_student_for_login(identifier)
                                     except Exception:
                                         logger.exception("Face login lookup failed")
                                         claimed = None
@@ -795,7 +714,7 @@ def student_screen():
                 st.session_state.show_student_reg = True
 
             if st.session_state.get("show_student_reg"):
-                with st.container(border=True):
+                with st.form("student_register_form", enter_to_submit=False):
                     st.subheader("New student profile")
                     reg_name = st.text_input(
                         "Full Name", placeholder="e.g. Alex Johnson", key="reg_stud_name"
@@ -815,9 +734,10 @@ def student_screen():
                     with st.expander("Privacy notice — read before registering"):
                         st.write(PRIVACY_NOTICE_TEXT)
                     reg_consent = st.checkbox(
-                        "I have read the privacy notice and consent to my face/voice "
+                        "I have read the privacy notice and consent to my face "
                         "being used only to mark my attendance. I know I can withdraw "
                         "this at any time and still attend with my PIN.",
+                        help="Leave this unticked to create an account with a PIN only.",
                         key="reg_stud_consent",
                     )
                     # Three dropdowns, not st.date_input: Streamlit 1.68's
@@ -850,10 +770,6 @@ def student_screen():
                         "I confirm I am 18 or older",
                         key="reg_stud_adult",
                     )
-                    st.caption("OPTIONAL · VOICE SAMPLE")
-                    audio_sample = st.audio_input(
-                        "Record utterance (e.g. 'I am present')", key="reg_voice_sample"
-                    )
                     # Registration uses its own camera capture so the handler
                     # below always works on the exact frame being encoded.
                     reg_photo = st.camera_input(
@@ -861,7 +777,7 @@ def student_screen():
                         key="smartclass_reg_camera",
                     )
 
-                    if st.button(
+                    if st.form_submit_button(
                         "Create Student Account",
                         type="primary",
                         width="stretch",
@@ -878,12 +794,15 @@ def student_screen():
                             st.warning("Please enter your USN.")
                         elif not pin_ok:
                             st.warning(pin_err or "PIN must be 4-6 digits.")
-                        elif not reg_consent:
+                        elif not reg_consent and reg_photo:
+                            # A PIN-only account cannot add a face later, so a
+                            # forgotten tick must not decide that.
                             st.warning(
-                                "Please read the privacy notice and tick the consent box "
-                                "to use face/voice login. Without it you can still attend "
-                                "with your PIN or manual marking — ask your teacher."
+                                "Tick the consent box to use your photo, or clear it to "
+                                "create an account with a PIN only."
                             )
+                        elif not reg_consent:
+                            _register_pin_only(reg_name_clean, reg_usn_clean, reg_pin)
                         elif dob_error:
                             st.warning(dob_error)
                         elif reg_dob is None and not reg_adult:
@@ -891,8 +810,8 @@ def student_screen():
                                 "Please enter your date of birth or confirm you are 18 or "
                                 "older, so we know whether a parent/guardian must also consent."
                             )
-                        elif is_under_18 is None or is_under_18(
-                            reg_dob, is_minor=(False if reg_adult else None)
+                        elif is_under_18(
+                            reg_dob, is_minor=(False if reg_adult and reg_dob is None else None)
                         ):
                             # Phase 3 (DPDP Act Sec. 9(1)): under-18s need
                             # verifiable parental consent BEFORE any biometric
@@ -911,27 +830,12 @@ def student_screen():
                                 "Creating a PIN-only account instead. You can continue "
                                 "using Student ID and PIN."
                             )
-                            try:
-                                _created = create_student(
-                                    reg_name_clean,
-                                    None,
-                                    None,
-                                    pin=reg_pin,
-                                    usn=reg_usn_clean,
-                                )
-                            except TypeError:
-                                # Pre-Phase-0 db signature without a USN parameter.
-                                _created = create_student(reg_name_clean, None, None, pin=reg_pin)
-                            except Exception:
-                                logger.exception("PIN-only registration failed")
-                                st.error("Could not create your profile. Please try again.")
-                                _created = None
-                            if _created:
-                                _set_student_session(_created[0])
-                                st.toast("Profile created (PIN-only).")
-                                st.rerun()
+                            _register_pin_only(reg_name_clean, reg_usn_clean, reg_pin)
                         elif reg_photo is None:
-                            st.warning("Please capture a face photo for registration first.")
+                            st.warning(
+                                "Please capture a face photo, or untick the consent box to "
+                                "create an account with a PIN only."
+                            )
                         else:
                             # Liveness runs INSIDE this handler, on the exact
                             # frame being encoded. A photo that fails liveness
@@ -939,7 +843,7 @@ def student_screen():
                             # as bytes in a namespaced key and cleared after use.
                             with st.spinner("Processing biometric enrolment..."):
                                 try:
-                                    reg_img = Image.open(reg_photo).convert("RGB")
+                                    reg_img = Image.open(reg_photo, formats=IMAGE_FORMATS).convert("RGB")
                                     is_live, liveness_msg = validate_liveness(reg_img)
                                     if not is_live:
                                         st.error(f"Liveness check: {liveness_msg}")
@@ -963,65 +867,39 @@ def student_screen():
                                             )
                                         else:
                                             face_emb = encodings[0].tolist()
-                                            duplicate = _find_duplicate_owner(face_emb)
+                                            duplicate = is_face_registered(
+                                                face_emb, FACE_MATCH_DISTANCE_THRESHOLD
+                                            )
                                             if duplicate:
                                                 # Generic message: do not reveal
                                                 # whose profile matched.
                                                 st.error(
-                                                    "A face profile already exists for another student."
-                                                        " Please contact your teacher."
+                                                    "A face profile already exists for another student. "
+                                                    "If this is your first account, clear the photo and "
+                                                    "untick the consent box to register with a PIN only."
                                                 )
                                             else:
-                                                voice_emb = None
-                                                if audio_sample:
-                                                    voice_emb = (
-                                                        get_voice_embedding(audio_sample.read())
-                                                        if get_voice_embedding is not None
-                                                        else None
-                                                    )
-                                                try:
-                                                    created = create_student(
-                                                        reg_name_clean,
-                                                        face_emb,
-                                                        voice_emb,
-                                                        pin=reg_pin,
-                                                        usn=reg_usn_clean,
-                                                    )
-                                                except TypeError:
-                                                    # Pre-Phase-0 db signature
-                                                    # without a USN parameter.
-                                                    logger.warning(
-                                                        "create_student has no usn parameter yet; USN n"
-                                                            "ot persisted"
-                                                    )
-                                                    created = create_student(
-                                                        reg_name_clean, face_emb, voice_emb, pin=reg_pin
-                                                    )
-                                                if created:
+                                                student = _create_profile(
+                                                    reg_name_clean, face_emb, reg_usn_clean, reg_pin
+                                                )
+                                                if student:
                                                     # Phase 3 (DPDP Sec. 6(10)):
                                                     # record the consent grant
                                                     # (notice version + timestamp)
                                                     # now that the template exists.
-                                                    if record_consent is not None:
-                                                        try:
-                                                            record_consent(created[0]["student_id"])
-                                                        except Exception:
-                                                            logger.exception(
-                                                                "Consent recording failed for student %"
-                                                                    "s",
-                                                                created[0].get("student_id"),
-                                                            )
+                                                    try:
+                                                        record_consent(student["student_id"])
+                                                    except Exception:
+                                                        logger.exception(
+                                                            "Consent recording failed for student %s",
+                                                            student.get("student_id"),
+                                                        )
                                                     train_classifier()
-                                                    _set_student_session(created[0])
+                                                    _set_student_session(student)
                                                     st.toast(
                                                         f"Profile created. Welcome, {reg_name_clean}."
                                                     )
                                                     st.rerun()
-                                                else:
-                                                    st.error(
-                                                        "Could not create your profile. Please try agai"
-                                                            "n."
-                                                    )
                                 except Exception:
                                     logger.exception("Student registration failed")
                                     st.error("Could not create your profile. Please try again.")
@@ -1038,18 +916,23 @@ def student_screen():
             st.info(
                 "No face or voice needed: you can attend with your Student ID + PIN, "
                 "or your teacher can mark you present manually — with no penalty "
-                "and no difference in your attendance record."
+                "and no difference in your attendance record. New here? Use "
+                "**Register a new student profile** under Face sign-in and leave the "
+                "consent box unticked."
             )
-            login_sid = st.text_input(
-                "Student ID or USN", placeholder="e.g. 1CS21CS001", key="login_pin_sid"
-            )
-            login_pin = st.text_input(
-                "PIN", type="password", placeholder="Enter your PIN", key="login_pin_val"
-            )
-
-            if st.button(
-                "Sign in with PIN", type="primary", width="stretch", key="btn_login_pin_submit"
-            ):
+            # Form: outside one, tabbing past the "show password" icon loses the PIN.
+            with st.form("student_pin_form", border=False):
+                login_sid = st.text_input(
+                    "Student ID or USN", placeholder="e.g. 1CS21CS001", key="login_pin_sid"
+                )
+                login_pin = st.text_input(
+                    "PIN", type="password", placeholder="Enter your PIN", key="login_pin_val"
+                )
+                submitted = st.form_submit_button(
+                    "Sign in with PIN", type="primary", width="stretch", key="btn_login_pin_submit"
+                )
+            if submitted:
                 _handle_pin_login(login_sid, login_pin)
+            forgot_credential_button("student", _set_student_session)
 
     footer_dashboard()

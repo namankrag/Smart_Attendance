@@ -35,17 +35,6 @@ def test_validate_usn_canonicalises():
         validate_usn("")
 
 
-def test_join_code_separate_from_subject_code(monkeypatch, fake_db):
-    monkeypatch.setattr(dbmod, "supabase", fake_db)
-    # Two sections share subject_code MPW but have different join codes.
-    a = dbmod.get_subject_by_join_code("abc-123_XYZ")
-    b = dbmod.get_subject_by_join_code("def-456_UVW")
-    assert a["subject_id"] != b["subject_id"]
-    assert a["subject_code"] == b["subject_code"] == "MPW"
-    assert dbmod.get_subject_join_code(SUBJECT) == "abc-123_XYZ"
-    assert dbmod.get_subject_by_join_code("MPW") is None
-
-
 def test_create_subject_generates_join_code(monkeypatch, fake_db):
     monkeypatch.setattr(dbmod, "supabase", fake_db)
     rows = dbmod.create_subject("CS101", "Intro", "A", TEACHER)
@@ -53,12 +42,14 @@ def test_create_subject_generates_join_code(monkeypatch, fake_db):
     assert rows[0]["join_code"] != "CS101"
 
 
-def test_enrolled_students_and_is_enrolled(monkeypatch, fake_db):
+def test_get_enrolled_students(monkeypatch, fake_db):
     monkeypatch.setattr(dbmod, "supabase", fake_db)
-    assert dbmod.is_student_enrolled(STUDENT, SUBJECT) is True
-    assert dbmod.is_student_enrolled(STUDENT, "55555555-5555-5555-5555-555555555555") is False
-    rows = dbmod.get_enrolled_students(SUBJECT)
-    assert len(rows) == 1
+    fake_db.rpc_data["get_teacher_subject_roster"] = [{"student_id": STUDENT}]
+    assert dbmod.get_enrolled_students(SUBJECT, limit=50) == [{"student_id": STUDENT}]
+    assert fake_db.last_rpc == (
+        "get_teacher_subject_roster",
+        {"p_subject_id": SUBJECT, "p_limit": 50, "p_offset": 0},
+    )
 
 
 def test_ownership_checks_block_other_teacher(monkeypatch, fake_db):
@@ -86,7 +77,7 @@ def test_ownership_checks_block_other_teacher(monkeypatch, fake_db):
     with pytest.raises(ValueError):
         dbmod.update_attendance_status("nope", True, teacher_id=TEACHER)
     with pytest.raises(PermissionError):
-        dbmod.delete_subject(SUBJECT, teacher_id=OTHER_TEACHER)
+        dbmod.delete_subject_transactional(SUBJECT, teacher_id=OTHER_TEACHER)
     assert fake_db.tables["subjects"]  # nothing deleted
 
 
@@ -117,30 +108,72 @@ def test_pagination_validates_and_caps(monkeypatch, fake_db):
     assert dbmod.get_all_students(limit=10, offset=10) == []
 
 
-def test_idempotent_attendance_upsert(monkeypatch, fake_db):
+def test_save_attendance_is_one_all_or_nothing_call(monkeypatch, fake_db):
     monkeypatch.setattr(dbmod, "supabase", fake_db)
-    session = dbmod.create_session(SUBJECT, TEACHER, "face")
-    sid = session["session_id"]
-    logs = [
+    records = [{"student_id": STUDENT, "is_present": True, "subject_id": SUBJECT}]
+    for error, args in (
+        (PermissionError, (SUBJECT, OTHER_TEACHER, "face", records)),
+        (ValueError, (SUBJECT, TEACHER, "telepathy", records)),
+        (ValueError, (SUBJECT, TEACHER, "face", [])),  # would mark everyone absent
+    ):
+        with pytest.raises(error):
+            dbmod.save_attendance_session(*args)
+    assert fake_db.last_rpc is None
+
+    fake_db.rpc_data["save_attendance_session"] = {"session_id": "s-1"}
+    assert dbmod.save_attendance_session(SUBJECT, TEACHER, "face", records) == {
+        "session_id": "s-1"
+    }
+    assert fake_db.last_rpc == (
+        "save_attendance_session",
         {
-            "student_id": STUDENT,
-            "subject_id": SUBJECT,
-            "timestamp": "2026-11-22T09:00:00+00:00",
-            "is_present": True,
-        }
-    ]
-    dbmod.create_attendance_upsert(logs, sid)
-    logs[0]["is_present"] = False
-    dbmod.create_attendance_upsert(logs, sid)
-    rows = fake_db.tables["attendance_logs"]
-    assert len(rows) == 1  # old plain insert would have created 2 rows
-    assert rows[0]["is_present"] is False
-    assert rows[0]["session_id"] == sid
+            "p_subject_id": SUBJECT,
+            "p_method": "face",
+            "p_records": [{"student_id": STUDENT, "is_present": True, "confidence": None}],
+        },
+    )
+    # No separate writes that could half succeed.
+    assert not fake_db.tables["attendance_sessions"] and not fake_db.tables["attendance_logs"]
 
 
-def test_create_session_requires_subject_owner(monkeypatch, fake_db):
+def test_is_face_registered_checks_every_student_and_template(monkeypatch, fake_db):
     monkeypatch.setattr(dbmod, "supabase", fake_db)
-    with pytest.raises(PermissionError):
-        dbmod.create_session(SUBJECT, OTHER_TEACHER, "face")
-    with pytest.raises(ValueError):
-        dbmod.create_session(SUBJECT, TEACHER, "telepathy")
+
+    def face(i):
+        return [1.0 if n == i else 0.0 for n in range(128)]
+
+    fake_db.tables["students"] = [
+        {"student_id": f"{n:04}", "face_embedding": None} for n in range(1100)
+    ] + [
+        {"student_id": "2000", "face_embedding": face(1)},
+        {"student_id": "2001", "face_embedding": [face(2), [5 * x for x in face(3)]]},
+    ]
+    assert dbmod.is_face_registered(face(1), 0.38) is True
+    assert dbmod.is_face_registered(face(3), 0.38) is True  # second template, not unit length
+    assert dbmod.is_face_registered(face(4), 0.38) is False
+
+
+def test_teacher_registration_waits_and_guards_usernames(monkeypatch, fake_db):
+    monkeypatch.setattr(dbmod, "supabase", fake_db)
+    fake_db.tables["teachers"] = [
+        {"teacher_id": TEACHER, "username": "taken", "auth_user_id": "u-old"}
+    ]
+    fake_db.tables["teacher_requests"] = []
+
+    def ask(username, user="u-new", email="T@bmsce.ac.in"):
+        dbmod.request_teacher_account(
+            username, "password", "T", auth_user_id=user, email=email
+        )
+
+    ask(" NewOne ")
+    row = fake_db.tables["teacher_requests"][0]
+    assert (row["username"], row["email"]) == ("newone", "T@bmsce.ac.in")
+    assert row["password"].startswith("$argon2id$")
+    assert len(fake_db.tables["teachers"]) == 1  # not a teacher until approved
+    ask("newone")  # own request can be replaced
+    for username, user in (("taken", "u-new"), ("newone", "u-3"), ("other", "u-old")):
+        with pytest.raises(ValueError):
+            ask(username, user)
+    for email in ("t@gmail.com", "t@bmsce.ac.in.evil.com", "t@fakebmsce.ac.in"):
+        with pytest.raises(ValueError, match="@bmsce.ac.in"):
+            ask("newone", email=email)

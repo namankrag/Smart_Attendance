@@ -10,7 +10,7 @@ BASE_DIR = Path(__file__).resolve().parents[2]
 
 
 def _brand_html() -> str:
-    logo_b64 = img_to_base64(BASE_DIR / "img" / "header.png")
+    logo_b64 = img_to_base64(BASE_DIR / "static" / "logo.png")
     logo = f'<img src="data:image/png;base64,{logo_b64}" alt="" />' if logo_b64 else ""
     return f'<div class="sa-brand">{logo}<span>SmartClass</span></div>'
 

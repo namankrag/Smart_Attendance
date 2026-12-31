@@ -68,7 +68,7 @@ def main() -> None:
     port = os.environ.get("PORT", "8501").strip()
     if not port.isdecimal():
         raise RuntimeError("PORT must be a numeric TCP port")
-    os.execv(
+    os.execv(  # noqa: S606 - fixed command, no shell
         sys.executable,
         [
             sys.executable,

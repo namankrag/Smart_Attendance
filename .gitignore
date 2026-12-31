@@ -19,3 +19,4 @@ dist/
 
 # Model weights are downloaded locally, never committed
 worker/models/*.onnx
+/output/

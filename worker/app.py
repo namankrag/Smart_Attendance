@@ -36,6 +36,8 @@ from typing import Any, Dict, Optional
 import numpy as np
 from PIL import Image
 
+from src.ui.uploads import IMAGE_FORMATS
+
 logger = logging.getLogger(__name__)
 
 __all__ = ["create_app"]
@@ -365,7 +367,7 @@ def create_app(config=None, store=None, ctx: Optional[Dict[str, Any]] = None):
             raise HTTPException(status_code=400, detail="invalid JSON body") from exc
         try:
             raw = _decode_b64(body.get("image_b64"), cfg.max_payload_bytes)
-            img = np.asarray(Image.open(io.BytesIO(raw)).convert("RGB"))
+            img = np.asarray(Image.open(io.BytesIO(raw), formats=IMAGE_FORMATS).convert("RGB"))
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         gallery = [np.asarray(v, dtype=np.float32)

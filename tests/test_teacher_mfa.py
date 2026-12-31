@@ -88,6 +88,25 @@ def test_teacher_dashboard_requires_and_verifies_totp(monkeypatch):
     assert teacher_mfa.require_teacher_mfa() is True
 
 
+def test_abandoned_setup_is_replaced_but_verified_factors_stay():
+    import streamlit as st
+    from src.database import teacher_mfa
+
+    st.session_state.clear()
+    mfa, removed = FakeMFA(), []
+    mfa.unenroll = removed.append
+    factors = {
+        "all": [
+            {"id": "old", "factor_type": "totp", "status": "unverified"},
+            {"id": "live", "factor_type": "totp", "status": "verified"},
+            {"id": "phone", "factor_type": "phone", "status": "unverified"},
+        ]
+    }
+    teacher_mfa._begin_enrollment(mfa, factors)
+    assert removed == [{"factor_id": "old"}]
+    assert st.session_state["_teacher_mfa_pending_factor_id"] == "factor-1"
+
+
 def test_teacher_mfa_fails_closed_if_supabase_auth_is_unavailable(monkeypatch):
     import streamlit as st
     from src.database import teacher_mfa
@@ -110,6 +129,7 @@ def test_teacher_screen_does_not_open_dashboard_until_mfa_passes(monkeypatch):
     st.session_state["teacher_data"] = {"teacher_id": "teacher-1"}
     monkeypatch.setattr(teacher_screen, "require_google_login", lambda: None)
     monkeypatch.setattr(teacher_screen, "require_supabase_auth", lambda: None)
+    monkeypatch.setattr(teacher_screen, "require_college_account", lambda: None)
     monkeypatch.setattr(teacher_screen, "require_teacher_mfa", lambda: False)
     monkeypatch.setattr(teacher_screen, "style_bg_dashboard", lambda: None)
     monkeypatch.setattr(teacher_screen, "style_base_layout", lambda: None)
@@ -164,10 +184,11 @@ def test_aal1_or_expired_token_still_checks_supabase(monkeypatch):
     from src.database import teacher_mfa
 
     monkeypatch.setattr(st, "error", lambda *a, **k: None)
-    for claims in ({"aal": "aal1", "exp": time.time() + 600}, {"aal": "aal2", "exp": time.time() - 5}):
+    now = time.time()
+    for claims in ({"aal": "aal1", "exp": now + 600}, {"aal": "aal2", "exp": now - 5}):
         calls = []
 
-        def fail_closed():
+        def fail_closed(calls=calls):
             calls.append(1)
             raise RuntimeError("no session")
 

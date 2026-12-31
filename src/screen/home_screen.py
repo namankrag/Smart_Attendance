@@ -1,13 +1,14 @@
-from pathlib import Path
-
 import streamlit as st
 
 from src.components.header import header_home
 from src.components.footer import footer_home
 from src.ui.base_layout import style_base_layout, style_bg_home
-from src.ui.images import image_file
 
-_IMG_DIR = Path(__file__).resolve().parents[2] / "img"
+
+def _img_3d(name: str, w: int, h: int, cls: str) -> str:
+    """A pre-rendered 3D object; the intrinsic size reserves its space while it loads."""
+    return f'<img src="/app/static/3d-{name}.webp" width="{w}" height="{h}" alt="" class="{cls}">'
+
 
 # Sample sessions cycled in the hero: the product's own result screen,
 # rendered as HTML (illustrative rows, not real students).
@@ -23,7 +24,7 @@ _SAMPLE_SESSIONS = (
         ("Rohan Gupta", "1CS21CS045", True),
         ("Ishaan Verma", "1CS21CS053", False),
     )),
-    ("13:40", "Database Systems", "CS355", "Section C · voice roll call", 26, 38, (
+    ("13:40", "Database Systems", "CS355", "Section C · 1 photo", 26, 38, (
         ("Ananya Pillai", "1CS21CS007", False),
         ("Vihaan Joshi", "1CS21CS060", True),
         ("Saanvi Reddy", "1CS21CS038", False),
@@ -68,7 +69,11 @@ def _hero_slide(s: int, session) -> str:
 
 def _hero_preview() -> str:
     slides = "".join(_hero_slide(s, session) for s, session in enumerate(_SAMPLE_SESSIONS))
-    return f'<div class="sa-card sa-preview" aria-hidden="true"><div class="sa-slides">{slides}</div></div>'
+    return (
+        '<div class="sa-stage" aria-hidden="true">'
+        f'{_img_3d("camera", 440, 391, "sa-3d sa-3d--camera")}'
+        f'<div class="sa-card sa-preview"><div class="sa-slides">{slides}</div></div></div>'
+    )
 
 
 def _portal(kicker: str, title: str, text: str) -> str:
@@ -91,8 +96,8 @@ def home_screen(student_page, teacher_page):
             '<div class="sa-hero">'
             '<p class="sa-kicker">Classroom attendance</p>'
             '<h1>Take the register from <span class="sa-grad">one photo</span> of the class.</h1>'
-            '<p class="sa-lead">Teachers upload a classroom photo or record a roll call. '
-            "SmartClass matches each face or voice to the enrolled list and saves the session, "
+            '<p class="sa-lead">Teachers upload a classroom photo. '
+            "SmartClass matches each face to the enrolled list and saves the session, "
             "so students can check their own attendance the same day.</p>"
             "</div>"
         )
@@ -104,9 +109,7 @@ def home_screen(student_page, teacher_page):
         with st.container(border=True, height="stretch", key="sa_portal_student"):
             image_col, text_col = st.columns([1, 2.4], vertical_alignment="center")
             with image_col:
-                img = image_file(_IMG_DIR / "student.png")
-                if img:
-                    st.image(img, width=130)
+                st.html(_img_3d("student", 440, 380, "sa-portal-img"))
             with text_col:
                 st.html(
                     _portal(
@@ -130,15 +133,13 @@ def home_screen(student_page, teacher_page):
         with st.container(border=True, height="stretch", key="sa_portal_teacher"):
             image_col, text_col = st.columns([1, 2.4], vertical_alignment="center")
             with image_col:
-                img = image_file(_IMG_DIR / "teacher.png")
-                if img:
-                    st.image(img, width=130)
+                st.html(_img_3d("teacher", 393, 440, "sa-portal-img"))
             with text_col:
                 st.html(
                     _portal(
                         "Teachers",
                         "Run your classes",
-                        "Create subjects, share join codes, take attendance from photos or voice, "
+                        "Create subjects, share join codes, take attendance from photos, "
                         "and export every session as CSV.",
                     )
                 )

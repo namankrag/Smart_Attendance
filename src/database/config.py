@@ -15,8 +15,6 @@ Security notes (read before changing anything here):
   * ``db_retry_write`` -- NO retry at all. A write is executed exactly once;
     callers that need safe retry must make the write idempotent by design
     (e.g. ``upsert(..., on_conflict=...)``) instead of retrying blindly.
-  * ``db_retry`` is a deprecated alias for ``db_retry_read`` kept only so
-    old read call sites keep importing; do NOT use it on writes.
 - All Supabase calls go through explicit client timeouts
   (:func:`get_client_timeout_seconds`) so a hung connection cannot block
   the Streamlit session forever.
@@ -25,7 +23,7 @@ Security notes (read before changing anything here):
 import time
 import os
 from contextvars import ContextVar
-from functools import wraps
+from functools import lru_cache, wraps
 from typing import Any, Callable, Optional, TypeVar
 
 import httpx
@@ -44,6 +42,15 @@ except ImportError:  # pragma: no cover - older supabase-py layout
         ClientOptions = None  # type: ignore[assignment]
 
 F = TypeVar("F", bound=Callable[..., Any])
+
+COLLEGE_EMAIL_DOMAIN = "@bmsce.ac.in"
+COLLEGE_EMAIL_ERROR = f"Sign in with your {COLLEGE_EMAIL_DOMAIN} Google account."
+
+
+def is_college_email(email: Optional[str]) -> bool:
+    """Students and teachers must use a college account; /admin has its own list."""
+    return (email or "").lower().endswith(COLLEGE_EMAIL_DOMAIN)
+
 _REQUEST_CLIENT: ContextVar[Optional[Client]] = ContextVar(
     "request_supabase_client", default=None
 )
@@ -93,24 +100,35 @@ def _cache_resource(func):
     return st.cache_resource(show_spinner=False)(func) if st is not None else func
 
 
-@_cache_resource
-def _init_supabase_client() -> Client:
-    """Thread-safe singleton Supabase client cached in Streamlit resource pool.
+@lru_cache(maxsize=1)
+def _http_pool():
+    return httpx.Client(timeout=get_client_timeout_seconds(), follow_redirects=True)
+
+
+def create_supabase_client(url: str, key: str) -> Client:
+    """A Supabase client of its own, for one user or one job.
+
+    Loading TLS certificates is nearly all of the time it takes to build a
+    client (~200 ms), so clients share a connection pool; each still sends its
+    own auth headers. HTTP/1.1, because many threads use the pool. No refresh
+    timer: it would keep a signed-in client alive after its page is gone.
+    """
+    if ClientOptions is None:
+        return create_client(url, key)
+    options = ClientOptions(httpx_client=_http_pool(), auto_refresh_token=False)
+    return create_client(url, key, options=options)
+
+
+def new_anon_client() -> Client:
+    """A fresh anon-key client. Sign in on this one, never on the shared client.
 
     Uses the anon key from ``st.secrets["SUPABASE_KEY"]`` only -- see the
     module docstring: the service_role key must never be used here.
     """
-    if st is not None:
-        try:
-            supabase_url = st.secrets["SUPABASE_URL"]
-            supabase_key = st.secrets["SUPABASE_KEY"]
-        except Exception:
-            supabase_url = os.environ.get("SUPABASE_URL", "")
-            supabase_key = (
-                os.environ.get("SUPABASE_ANON_KEY")
-                or os.environ.get("SUPABASE_KEY", "")
-            )
-    else:
+    try:
+        supabase_url = st.secrets["SUPABASE_URL"]
+        supabase_key = st.secrets["SUPABASE_KEY"]
+    except Exception:  # no Streamlit here, or no secrets file
         supabase_url = os.environ.get("SUPABASE_URL", "")
         supabase_key = (
             os.environ.get("SUPABASE_ANON_KEY")
@@ -118,27 +136,19 @@ def _init_supabase_client() -> Client:
         )
     if not supabase_url or not supabase_key:
         raise RuntimeError("SUPABASE_URL and the anon key must be configured")
-    timeout = get_client_timeout_seconds()
-    if ClientOptions is not None:
-        options = ClientOptions(
-            postgrest_client_timeout=timeout,
-            storage_client_timeout=timeout,
-        )
-        return create_client(supabase_url, supabase_key, options=options)
-    # Fallback for supabase-py versions without ClientOptions: the client
-    # is still created, but without an explicit timeout -- upgrade supabase.
-    return create_client(supabase_url, supabase_key)
+    return create_supabase_client(supabase_url, supabase_key)
 
 
+@_cache_resource
 def get_supabase() -> Client:
-    """Retrieve the shared Supabase client."""
-    return _init_supabase_client()
+    """The shared anon client. Nobody may sign in on it."""
+    return new_anon_client()
 
 
 class SupabaseProxy:
     """Use the request client, current user JWT or the anon client.
 
-    The anon client is used for the Google-token exchange and startup check.
+    The anon client is used for the startup check.
     Screen data access runs after ``require_supabase_auth`` and carries the
     user's Supabase JWT. FastAPI binds a validated JWT client per request.
     """
@@ -230,12 +240,6 @@ def db_retry_write(func: F) -> F:
         return inner_wrapper  # type: ignore[return-value]
 
     return decorator  # type: ignore[return-value]
-
-
-# Deprecated alias: the old ``db_retry`` retried writes too. It now means
-# exactly ``db_retry_read``. New code must use ``db_retry_read`` /
-# ``db_retry_write`` explicitly; do not use ``db_retry`` on writes.
-db_retry = db_retry_read
 
 
 def check_pin_schema_guard(supabase_client: Any = None) -> None:

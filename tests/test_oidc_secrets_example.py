@@ -48,9 +48,9 @@ def test_auth_section_has_redirect_uri_and_cookie_secret():
     cookie_secret = auth["cookie_secret"]
     assert isinstance(cookie_secret, str) and cookie_secret.strip()
     # Placeholder only — never a real-looking secret.
-    assert cookie_secret == "<strong-random-secret>", (
+    assert cookie_secret == "REPLACE_WITH_A_UNIQUE_RANDOM_SECRET", (
         "cookie_secret must stay the placeholder "
-        "'<strong-random-secret>', got a real-looking value"
+        "'REPLACE_WITH_A_UNIQUE_RANDOM_SECRET', got a real-looking value"
     )
 
 
@@ -60,8 +60,8 @@ def test_auth_google_section_has_only_provider_credentials():
         "[auth.google] section is missing from secrets.toml.example"
     )
     google = data["auth"]["google"]
-    assert google["client_id"] == "YOUR-GOOGLE-OAUTH-CLIENT-ID"
-    assert google["client_secret"] == "YOUR-GOOGLE-OAUTH-CLIENT-SECRET"
+    assert google["client_id"] == "YOUR_GOOGLE_OAUTH_CLIENT_ID"
+    assert google["client_secret"] == "YOUR_GOOGLE_OAUTH_CLIENT_SECRET"
     assert "accounts.google.com" in google["server_metadata_url"], (
         "server_metadata_url must point at Google's OIDC discovery "
         f"document, got: {google['server_metadata_url']!r}"
@@ -82,28 +82,22 @@ def test_example_contains_no_real_secrets():
     # Every supabase.co URL must be the placeholder, not a real project.
     for line in text.splitlines():
         if "supabase.co" in line:
-            assert "YOUR-PROJECT" in line, (
+            assert "YOUR_PROJECT_REF" in line, (
                 "non-placeholder supabase.co URL in example file: "
                 f"{line.strip()!r}"
             )
     # No real Google client secret (real ones start with GOCSPX-).
     assert "GOCSPX-" not in text
     # Parsed values must all be placeholders, not real credentials.
-    assert data["SUPABASE_KEY"] == "YOUR-SUPABASE-ANON-KEY"
+    assert data["SUPABASE_KEY"] == "YOUR_SUPABASE_ANON_KEY"
     assert data["auth"]["google"]["client_secret"] == (
-        "YOUR-GOOGLE-OAUTH-CLIENT-SECRET"
+        "YOUR_GOOGLE_OAUTH_CLIENT_SECRET"
     )
 
 
 def test_example_keeps_supabase_and_app_url_placeholders():
     _, data = _load_example()
-    assert data["SUPABASE_URL"] == "https://YOUR-PROJECT.supabase.co"
+    assert data["SUPABASE_URL"] == "https://YOUR_PROJECT_REF.supabase.co"
     assert "APP_URL" in data
 
 
-def test_example_notes_deployed_redirect_uri():
-    text, _ = _load_example()
-    assert "streamlit.app/oauth2callback" in text, (
-        "example must note the deployed redirect_uri replaces the "
-        "localhost one"
-    )

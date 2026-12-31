@@ -42,5 +42,6 @@ def test_migration_keeps_rls_and_blocks_anon():
     sql = MIGRATION.read_text(encoding="utf-8").lower()
     # Invoker rights: the caller's RLS applies, as it did to the old direct queries.
     assert "security invoker" in sql and "security definer" not in sql
-    assert "revoke all on function public.teacher_attendance_totals(uuid, uuid) from public, anon" in sql
-    assert "grant execute on function public.teacher_attendance_totals(uuid, uuid) to authenticated" in sql
+    function = "function public.teacher_attendance_totals(uuid, uuid)"
+    assert f"revoke all on {function} from public, anon" in sql
+    assert f"grant execute on {function} to authenticated" in sql

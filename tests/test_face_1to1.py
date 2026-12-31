@@ -1,12 +1,16 @@
-"""Phase 0 items 5-6, 12: 1:1 face verification, duplicate-face check,
-honest liveness wording. Old code: login was 1:N via predict_attendance
+"""Phase 0 items 5-6, 12: 1:1 face verification, honest liveness wording.
+Old code: login was 1:N via predict_attendance
 over the whole gallery, with no duplicate check at registration.
 """
+import importlib.metadata
 import math
+import os
+import subprocess
+import sys
 import numpy as np
 import pytest
 from src.pipelines.face_pipeline import (
-    cosine_similarity, verify_face_1to1, find_duplicate_face_owner,
+    cosine_similarity, verify_face_1to1,
     FACE_MATCH_DISTANCE_THRESHOLD, FACE_GALLERY_MIN_COSINE,
 )
 
@@ -38,15 +42,6 @@ def test_verify_1to1_empty_gallery_fails_closed():
     assert matched is False and math.isinf(dist)
 
 
-def test_find_duplicate_face_owner():
-    students = [
-        ("uuid-asha", [[0.5]*128]),
-        ("uuid-ben", [[0.1]*128]),
-    ]
-    assert find_duplicate_face_owner(_unit([0.5]*128), students) == "uuid-asha"
-    assert find_duplicate_face_owner(_unit([1.0] + [0.0]*127), students) is None
-
-
 def test_gallery_threshold_is_strict():
     assert FACE_GALLERY_MIN_COSINE >= 0.8
 
@@ -74,10 +69,45 @@ def test_liveness_does_not_reject_dark_background_as_device_bezel(monkeypatch):
         def bottom(self):
             return 70
 
-    monkeypatch.setattr(fp, "load_dlib_models", lambda: (lambda *_: [Face()], None, None))
+    monkeypatch.setattr(fp, "load_dlib_models", lambda: (lambda *_: [Face()], None))
     image = np.zeros((100, 100, 3), dtype=np.uint8)
     image[15:75, 25:75] = 120
 
     is_live, message = fp.validate_liveness(image)
 
     assert is_live, message
+
+
+def test_face_finder_and_encoder_models():
+    """The shipped ONNX files load, and the encoder still gives dlib's own numbers."""
+    pytest.importorskip("onnxruntime")
+    import src.pipelines.face_pipeline as fp
+
+    x, y = np.meshgrid(np.arange(150), np.arange(150))
+    chip = np.stack([x, y, (x * y) % 256], axis=2).astype(np.uint8)
+    face = fp._encode_chips([chip] * 33)  # more than one batch
+    assert face.shape == (33, 128)
+    # From dlib.face_recognition_model_v1 on the same chip, L2-normalised.
+    assert face[-1][:4] == pytest.approx([-0.024957, 0.08822, 0.055441, -0.013382], abs=1e-5)
+    assert fp._find_faces(np.zeros((100, 130, 3), np.uint8)) == []
+
+
+def test_drop_repeats_keeps_the_best_of_each_face():
+    import src.pipelines.face_pipeline as fp
+
+    best, repeat, neighbour = (50, 50, 40, 40, 0), (54, 50, 40, 40, 0), (90, 50, 40, 40, 0)
+    assert fp._drop_repeats([best, repeat, neighbour]) == [best, neighbour]
+
+
+def test_face_models_are_found_without_pkg_resources():
+    """setuptools dropped pkg_resources, which face_recognition_models imports."""
+    code = """
+import os, sys
+sys.modules["pkg_resources"] = None
+from src.pipelines.face_pipeline import _resolve_model_path
+assert os.path.exists(_resolve_model_path("shape_predictor_68_face_landmarks.dat"))
+"""
+    if importlib.metadata.packages_distributions().get("face_recognition_models") is None:
+        pytest.skip("face_recognition_models is not installed")
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    subprocess.run([sys.executable, "-c", code], cwd=root, check=True)  # noqa: S603

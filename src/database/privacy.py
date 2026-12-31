@@ -55,7 +55,7 @@ citation is given here:
 What this module NEVER logs or stores: raw photos, raw audio,
 embeddings, PINs, passwords, hashes, tokens. Audit entries carry
 identifiers (student_id / USN), counts and timestamps only — see
-``log_template_access`` / ``log_breach_event``.
+``log_template_access``.
 
 Storage (migration 005_phase3_privacy.sql, LOCAL-ONLY until Naman
 runs it — do NOT run live migrations from the app):
@@ -71,7 +71,7 @@ from __future__ import annotations
 
 import logging
 from datetime import date, datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from src.database.config import supabase
 
@@ -92,7 +92,6 @@ __all__ = [
     "is_under_18",
     "require_biometric_enrolment_allowed",
     "log_template_access",
-    "log_breach_event",
     "get_access_summary",
     "delete_my_biometric_data",
     "correct_student_profile",
@@ -158,7 +157,6 @@ _AUDIT_PARENTAL_CONSENT_RECORDED = "parental_consent_recorded"
 _AUDIT_TEMPLATE_ACCESS = "template_access"
 _AUDIT_BIOMETRIC_DATA_ERASED = "biometric_data_erased"
 _AUDIT_PROFILE_CORRECTED = "profile_corrected"
-_AUDIT_BREACH = "security_breach"
 
 # Fields that must NEVER appear in an audit_log details object (or
 # anywhere in logs): raw media, templates, credentials, tokens.
@@ -256,10 +254,9 @@ def withdraw_consent(
     Withdrawal must be as easy as giving consent, so this is a single
     call with no extra steps. It records granted=False AND an
     audit_log row. Withdrawing consent does not by itself erase
-    templates — call :func:`delete_my_biometric_data` (or the
-    combined ``withdraw_and_erase`` flow in the UI) so that the
-    Sec. 8(7) erasure duty is also discharged; the audit row notes
-    that erasure is still owed until it happens.
+    templates — the UI calls :func:`delete_my_biometric_data` right
+    after it, so that the Sec. 8(7) erasure duty is also discharged;
+    the audit row notes that erasure is still owed until it happens.
     """
     if not isinstance(student_id, str) or not student_id.strip():
         raise ValueError("student_id must be a non-empty string")
@@ -420,8 +417,7 @@ def get_student_dob(student_id: str) -> Optional[str]:
     created before migration 005) — callers must decide what
     "unknown age" means for their flow; the registration flow fails
     closed on unknown age, while re-enrolment can only enforce the
-    gate for students whose DOB is known (see
-    ``student_face_dialog.add_face_scan_dialog`` and docs/privacy/dpia.md).
+    gate for students whose DOB is known (see docs/privacy/dpia.md).
     """
     if not isinstance(student_id, str) or not student_id.strip():
         raise ValueError("student_id must be a non-empty string")
@@ -505,52 +501,6 @@ def log_template_access(
     )
 
 
-# --- Breach logging (DPDP Sec. 8(5)-(6); Rules 2025 Rule 7) -----------------
-
-def log_breach_event(
-    *,
-    breach_id: str,
-    description: str,
-    categories: List[str],
-    affected_student_ids: Optional[List[str]] = None,
-    notified_board: bool = False,
-    notified_principals: bool = False,
-    actor_id: Optional[str] = None,
-) -> Dict[str, Any]:
-    """Write a structured breach-log entry to audit_log.
-
-    What is logged: a stable ``breach_id``, a plain-language
-    description, the data categories involved (e.g. ``["face_templates"]``),
-    HOW MANY principals are affected (a count — never their names,
-    USNs, photos or templates), and whether the Board / affected
-    principals have been told yet (Sec. 8(6) duty; Rule 7: first
-    intimation to the Board without delay, detailed report within
-    72 hours). What is NEVER logged: any personal data from the
-    breach itself, any credential, template or raw media — enforced
-    by ``_audit``'s forbidden-key check and by taking only a count
-    of affected principals, not their identities.
-    Returns the audit details written, so callers can show a
-    reference to the operator.
-    """
-    if not isinstance(breach_id, str) or not breach_id.strip():
-        raise ValueError("breach_id must be a non-empty string")
-    if not isinstance(description, str) or not description.strip():
-        raise ValueError("description must be a non-empty string")
-    if not categories:
-        raise ValueError("categories must be a non-empty list")
-    details: Dict[str, Any] = {
-        "breach_id": breach_id.strip(),
-        "description": description.strip(),
-        "categories": list(categories),
-        "affected_count": len(affected_student_ids or []),
-        "notified_board": bool(notified_board),
-        "notified_principals": bool(notified_principals),
-        "logged_at": _utcnow_iso(),
-    }
-    _audit(_AUDIT_BREACH, actor_id=actor_id, details=details)
-    return details
-
-
 # --- Access summary (DPDP Sec. 11) -------------------------------------------
 
 def get_access_summary(student_id: str) -> Dict[str, Any]:
@@ -568,12 +518,15 @@ def get_access_summary(student_id: str) -> Dict[str, Any]:
     sid = student_id.strip()
     student_resp = (
         supabase.table("students")
-        .select("student_id, usn, name")
+        .select("student_id, usn, name, face_embedding, voice_embedding")
         .eq("student_id", sid)
         .limit(1)
         .execute()
     )
     student = dict((student_resp.data or [{}])[0]) if student_resp.data else {}
+    # The templates in use are in these two columns; count them, never return them.
+    face_in_use = bool(student.pop("face_embedding", None))
+    voice_in_use = bool(student.pop("voice_embedding", None))
     enrol_resp = (
         supabase.table("subject_students")
         .select("student_id, subject_id, enrolled_at")
@@ -610,14 +563,14 @@ def get_access_summary(student_id: str) -> Dict[str, Any]:
             for e in enrolments
         ],
         "face_templates": {
-            "count": len(face_rows),
+            "count": len(face_rows) + face_in_use,
             "model_versions": sorted(
                 {r.get("model_version") for r in face_rows if r.get("model_version")}
             ),
             "newest_at": max((r.get("created_at") or "" for r in face_rows), default=None),
         },
         "voice_templates": {
-            "count": len(voice_rows),
+            "count": len(voice_rows) + voice_in_use,
             "model_versions": sorted(
                 {r.get("model_version") for r in voice_rows if r.get("model_version")}
             ),

@@ -45,3 +45,20 @@ def test_teacher_login_records_failed_password_attempt(monkeypatch):
 
     assert recorded == [("teacher@example", {"kind": "teacher", "success": False})]
     assert (teacher, needs_rehash, status) == (None, False, "invalid")
+
+
+@pytest.mark.parametrize("detail, expected", [
+    ("invalid credentials", "invalid"),
+    ("too many failed attempts", "limited"),
+    ("The attendance API is unavailable", "error"),
+])
+def test_teacher_login_reports_why_the_api_refused(monkeypatch, detail, expected):
+    from src.screen import teacher_auth
+
+    def refuse(*_args):
+        raise teacher_auth.DataApiError(detail)
+
+    monkeypatch.setattr(teacher_auth, "data_api_url", lambda: "http://api")
+    monkeypatch.setattr(teacher_auth, "authenticate_teacher", refuse)
+
+    assert teacher_auth._authenticate_teacher("t", "p")[2] == expected

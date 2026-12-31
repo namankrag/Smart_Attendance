@@ -12,7 +12,6 @@ import csv
 import io
 import json
 import logging
-import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -61,14 +60,16 @@ def test_parse_iso_timestamp_valid_and_bad():
 
 
 def test_format_iso_timestamp_never_raises():
-    assert format_iso_timestamp("2026-09-01T10:30:00+00:00") == "2026-09-01 10:30 AM"
+    # Shown in college time (UTC+5:30), including the date.
+    assert format_iso_timestamp("2026-09-01T10:30:00+00:00") == "2026-09-01 04:00 PM"
+    assert format_iso_timestamp("2026-09-01T20:00:00Z") == "2026-09-02 01:30 AM"
     assert format_iso_timestamp("garbage") == "N/A"
     assert format_iso_timestamp(None) == "N/A"
 
 
 def test_student_screen_uses_shared_parser():
     src = (REPO / "src" / "screen" / "student_screen.py").read_text(encoding="utf-8")
-    assert "from src.database.timeutil import parse_iso_timestamp" in src
+    assert "import format_iso_timestamp, parse_iso_timestamp" in src
     assert "datetime.fromisoformat(str(value)" not in src
 
 
@@ -157,6 +158,74 @@ def test_require_google_login_returns_user_when_logged_in(monkeypatch):
     assert auth_sess.require_google_login() is st.user
 
 
+def test_login_returns_to_the_requested_portal_once(monkeypatch):
+    import src.database.auth_session as auth_sess
+
+    slots = {}
+    monkeypatch.setattr(auth_sess, "_login_return", lambda key: slots.setdefault(key, {}))
+    monkeypatch.setattr(st, "session_state", {"_active_route": "students", "_pending_join_code": "CS301"})
+    monkeypatch.setattr(st.user, "is_logged_in", False)
+    # The same token (0a0b0c0d0e) under two masks, as Streamlit sends it on two page loads.
+    monkeypatch.setattr(st.context, "cookies", {"_streamlit_xsrf": "2|00000000|0a0b0c0d0e|1"})
+    auth_sess.require_google_login()
+    assert auth_sess.take_login_return_route() is None  # sign-in not finished
+
+    monkeypatch.setattr(st.user, "is_logged_in", True)
+    monkeypatch.setattr(st, "session_state", {})  # the redirect starts a new session
+    monkeypatch.setattr(st.context, "cookies", {"_streamlit_xsrf": "2|01020304|0b090f090f|1"})
+    assert auth_sess.take_login_return_route() == "students"
+    assert st.session_state.pop("_pending_join_code") == "CS301"
+    assert auth_sess.take_login_return_route() is None  # Home stays reachable
+    assert "_pending_join_code" not in st.session_state
+
+    for cookies in ({}, {"_streamlit_xsrf": "junk"}):
+        monkeypatch.setattr(st.context, "cookies", cookies)
+        assert auth_sess.take_login_return_route() is None
+
+
+def test_only_college_accounts_pass(monkeypatch):
+    import src.database.auth_session as auth_sess
+    from src.ui import data_api
+
+    def refuse():
+        raise data_api.DataApiError("no")
+
+    monkeypatch.setattr(data_api, "check_session", refuse)
+    monkeypatch.setattr(st, "stop", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("stopped")))
+    monkeypatch.setattr(st, "error", lambda *a, **k: None)
+    monkeypatch.setattr(st, "button", lambda *a, **k: False)
+    monkeypatch.setattr(st.user, "email", "A.Student@BMSCE.ac.in")
+    auth_sess.require_college_account()
+    for email in (None, "", "a@gmail.com", "a@bmsce.ac.in.evil.com", "a@fakebmsce.ac.in"):
+        monkeypatch.setattr(st.user, "email", email)
+        with pytest.raises(RuntimeError, match="stopped"):
+            auth_sess.require_college_account()
+    monkeypatch.setattr(data_api, "check_session", lambda: None)  # listed exception
+    auth_sess.require_college_account()
+
+
+def test_admin_can_switch_account_before_mfa(monkeypatch):
+    from unittest.mock import MagicMock
+
+    import src.database.auth_session as auth_sess
+    from src.screen import admin_screen
+
+    ui, mfa, cleared = MagicMock(), MagicMock(), MagicMock()
+    ui.button.side_effect = lambda label, **k: label == "Use another Google account"
+    ui.stop.side_effect = SystemExit
+    for module in (auth_sess, admin_screen):
+        monkeypatch.setattr(module, "st", ui)
+    for name in ("require_google_login", "require_supabase_auth", "style_bg_dashboard",
+                 "style_base_layout"):
+        monkeypatch.setattr(admin_screen, name, lambda: None)
+    monkeypatch.setattr(admin_screen, "require_teacher_mfa", mfa)
+    monkeypatch.setattr(auth_sess, "clear_session_on_logout", cleared)
+    with pytest.raises(SystemExit):
+        admin_screen.admin_screen()
+    cleared.assert_called_once_with()
+    mfa.assert_not_called()
+
+
 def test_authenticated_client_fails_closed_without_jwt(monkeypatch):
     import src.database.auth_session as auth_sess
 
@@ -183,7 +252,7 @@ def test_authenticated_client_sends_jwt(monkeypatch):
             self.postgrest = FakePostgrest()
 
     fake_client = FakeClient()
-    monkeypatch.setattr(sys.modules["supabase"], "create_client", lambda *a, **k: fake_client)
+    monkeypatch.setattr("src.database.config.create_client", lambda *a, **k: fake_client)
     monkeypatch.setattr(
         st, "secrets", {"SUPABASE_URL": "https://x.supabase.co", "SUPABASE_KEY": "anon"}
     )
@@ -257,6 +326,34 @@ def test_clear_session_on_logout_removes_namespaced_keys(monkeypatch):
         )
 
 
+@pytest.mark.parametrize(
+    "module, render, clear",
+    [
+        ("teacher_screen", "teacher_navigation", "clear_session_on_logout"),
+        ("student_screen", "student_dashboard", "clear_student_session"),
+    ],
+)
+def test_logout_button_does_not_rerun(monkeypatch, module, render, clear):
+    """A rerun right after st.logout() drops the message that ends the login."""
+    import importlib
+    from unittest.mock import MagicMock
+
+    screen = importlib.import_module(f"src.screen.{module}")
+    ui = MagicMock()
+    ui.session_state.teacher_data = {"name": "T"}
+    ui.session_state.student_data = {"name": "S", "student_id": STUDENT}
+    ui.button.side_effect = lambda label, **k: label == "Logout"
+    ui.stop.side_effect = SystemExit
+    cleared = MagicMock()
+    monkeypatch.setattr(screen, "st", ui)
+    monkeypatch.setattr(screen, clear, cleared)
+    monkeypatch.setattr(screen, "header_dashboard", lambda: None)
+    with pytest.raises(SystemExit):
+        getattr(screen, render)()
+    cleared.assert_called_once_with()
+    ui.rerun.assert_not_called()
+
+
 # ---------------------------------------------------------------------------
 # Credential rehash write-back (carry-over a)
 # ---------------------------------------------------------------------------
@@ -312,7 +409,7 @@ def test_pin_login_rehash_writeback(monkeypatch, fake_db):
     fake_db.tables["students"][0]["pin_hash"] = pin_hash
     student = dict(fake_db.tables["students"][0])
     monkeypatch.setattr(ss, "_login_allowed", lambda *a, **k: (True, 0))
-    monkeypatch.setattr(ss, "_lookup_student_for_login", lambda ident: student)
+    monkeypatch.setattr(ss, "get_student_for_login", lambda ident: student)
     monkeypatch.setattr(ss, "_record_login_attempt", lambda *a, **k: None)
     monkeypatch.setattr(ss, "update_student_pin_hash", dbmod.update_student_pin_hash)
     monkeypatch.setattr(st, "session_state", AttrDict())
@@ -364,21 +461,6 @@ def test_face_login_uses_claimed_students_gallery(monkeypatch):
     assert (matched, num_faces) == (True, 1)
     assert calls["student_id"] == "student-1"
     assert calls["gallery_embeddings"] is gallery
-
-
-# ---------------------------------------------------------------------------
-# Voice embedding helper (carry-over b)
-# ---------------------------------------------------------------------------
-
-
-def test_update_voice_embedding(monkeypatch, fake_db):
-    monkeypatch.setattr(dbmod, "supabase", fake_db)
-    rows = dbmod.update_voice_embedding(STUDENT, [0.5] * 256)
-    assert rows
-    assert fake_db.tables["students"][0]["voice_embedding"] == [0.5] * 256
-    for bad in ([], "not-a-list", [0.1, float("nan")], [0.1, "x"]):
-        with pytest.raises(ValueError):
-            dbmod.update_voice_embedding(STUDENT, bad)
 
 
 def test_get_subject_by_id(monkeypatch, fake_db):
@@ -457,24 +539,57 @@ def test_get_attendance_records_pagination_and_filters(monkeypatch):
         dbmod.get_attendance_records(TEACHER, start="not-a-date")
 
 
-def test_count_attendance_for_teacher(monkeypatch):
-    fake = _records_fake()
+def test_records_page_loads_whole_sessions(monkeypatch):
+    """A page of 200 rows used to cut a class in two, with wrong counts in each half."""
+    marks = [{"is_present": n % 2 == 0, "timestamp": "t"} for n in range(300)]
+    fake = _conftest.FakeSupabase({"attendance_sessions": [
+        {"session_id": f"x{n}", "subject_id": SUBJECT, "started_at": f"2026-09-0{n}",
+         "subjects": {"teacher_id": TEACHER}, "attendance_logs": marks}
+        for n in (1, 2, 3)
+    ]})
     monkeypatch.setattr(dbmod, "supabase", fake)
-    assert dbmod.count_attendance_for_teacher(TEACHER) == 3
-    assert dbmod.count_attendance_for_teacher(TEACHER, subject_id=SUBJECT) == 2
-    assert dbmod.count_attendance_for_teacher(TEACHER, is_present=False) == 1
-    assert dbmod.count_attendance_for_teacher("other-teacher") == 0
+    page = dbmod.get_teacher_sessions(TEACHER, limit=2)
+    assert [(s["session_id"], len(s["attendance_logs"])) for s in page] == [
+        ("x3", 300), ("x2", 300)]
+    assert [s["session_id"] for s in dbmod.get_teacher_sessions(TEACHER, limit=2, offset=2)] == [
+        "x1"]
+    assert dbmod.get_teacher_sessions("other-teacher") == []
+    assert dbmod.get_teacher_sessions(TEACHER, subject_id=SUBJECT2) == []
 
 
-def test_sql_view_counts(monkeypatch):
-    fake = _records_fake()
+def test_student_subjects_count_sessions_in_one_query(monkeypatch):
+    fake = _conftest.FakeSupabase({"subject_students": [{
+        "student_id": STUDENT, "subject_id": SUBJECT,
+        "subjects": {"subject_id": SUBJECT, "attendance_sessions": [
+            {"started_at": "2026-09-01"}, {"started_at": "2026-09-02"}]},
+    }]})
     monkeypatch.setattr(dbmod, "supabase", fake)
-    counts = dbmod.get_session_counts(SUBJECT)
-    assert counts["total_classes"] == 3
-    assert dbmod.get_session_counts(SUBJECT2)["total_classes"] == 0
-    pct = dbmod.get_attendance_percentage(STUDENT, SUBJECT)
-    assert pct == {"total_classes": 3, "present_classes": 2, "attendance_pct": 66.67}
-    assert dbmod.get_attendance_percentage(STUDENT, SUBJECT2)["attendance_pct"] is None
+    subject = dbmod.get_student_subjects(STUDENT)[0]["subjects"]
+    assert subject == {"subject_id": SUBJECT, "total_classes": 2,
+                       "session_timestamps": ["2026-09-01", "2026-09-02"]}
+    assert list(fake.last_select) == ["subject_students"]
+
+
+def test_taken_usn_is_explained(monkeypatch):
+    class Taken(Exception):
+        code = "23505"
+
+    class Fake:
+        def __getattr__(self, _name):
+            return lambda *a, **k: self
+
+        def execute(self):
+            raise Taken(self.constraint)
+
+    fake = Fake()
+    monkeypatch.setattr(dbmod, "supabase", fake)
+    for constraint, message in (
+        ("students_usn_unique", "This USN already has an account"),
+        ("students_auth_user_id_key", "This Google account already has"),
+    ):
+        fake.constraint = constraint
+        with pytest.raises(ValueError, match=message):
+            dbmod.create_student("Asha", pin="1234", usn="1MS21CS099", auth_user_id="u1")
 
 
 def test_iter_attendance_csv_streams_pages_and_quotes(monkeypatch):
@@ -485,7 +600,7 @@ def test_iter_attendance_csv_streams_pages_and_quotes(monkeypatch):
     text = "".join(chunks)
     rows = list(csv.DictReader(io.StringIO(text)))
     assert len(rows) == 3
-    assert rows[0]["timestamp"] == "2026-09-03T10:00:00+00:00"
+    assert rows[0]["timestamp"] == "2026-09-03 15:30:00+05:30"
     assert rows[0]["student_name"] == "Doe, Jane"  # comma quoted, not split
     assert rows[0]["is_present"] == "True"
     assert list(rows[0].keys()) == [
@@ -512,15 +627,16 @@ def test_gallery_scoped_to_roster_with_per_student_invalidation(monkeypatch):
     monkeypatch.setattr(fp, "_gallery_store", lambda: store)
     fetched = []
 
-    def fake_get_by_id(sid):
-        fetched.append(sid)
-        return {"student_id": sid, "face_embedding": [0.1] * 128}
+    def fake_templates(ids):  # one call for the class; "other" is not this teacher's
+        fetched.append(ids)
+        return [{"student_id": s, "face_embedding": [0.1] * 128} for s in ids if s != "other"]
 
-    monkeypatch.setattr(fp, "get_student_by_id", fake_get_by_id)
-    model = fp.get_trained_model([STUDENT, STUDENT2])
+    monkeypatch.setattr(fp, "get_face_templates", fake_templates)
+    model = fp.get_trained_model([STUDENT, STUDENT2, "other"])
     assert model is not None
     assert set(model["student_ids"]) == {STUDENT, STUDENT2}
-    assert fetched == [STUDENT, STUDENT2]
+    assert fetched == [[STUDENT, STUDENT2, "other"]]
+    assert "other" not in store  # else the student's own teacher would find no face
     # Second build for one student reuses the cache: no refetch.
     fetched.clear()
     fp.get_trained_model([STUDENT])
@@ -528,7 +644,7 @@ def test_gallery_scoped_to_roster_with_per_student_invalidation(monkeypatch):
     # Per-student invalidation refetches only that student.
     fp.invalidate_student_gallery(STUDENT)
     fp.get_trained_model([STUDENT])
-    assert fetched == [STUDENT]
+    assert fetched == [[STUDENT]]
     assert fp.train_classifier(STUDENT) is True
     assert STUDENT not in store
     assert fp.train_classifier() is True
@@ -542,29 +658,6 @@ def test_no_five_minute_cache_data_gallery():
     assert "@st.cache_data(ttl=300, show_spinner=False)" not in src
     assert "_fetch_and_build_embeddings_matrix.clear()" not in src
     assert "invalidate_student_gallery" in src
-
-
-def test_find_duplicate_face_owner_uses_rpc_for_512d(monkeypatch):
-    import src.pipelines.face_pipeline as fp
-
-    monkeypatch.setattr(
-        "src.database.vector.match_faces",
-        lambda *a, **k: [{"student_id": STUDENT, "cosine_similarity": 0.91}],
-    )
-    assert fp.find_duplicate_face_owner([0.01] * 512) == STUDENT
-    monkeypatch.setattr(
-        "src.database.vector.match_faces",
-        lambda *a, **k: [{"student_id": STUDENT, "cosine_similarity": 0.5}],
-    )
-    assert fp.find_duplicate_face_owner([0.01] * 512) is None
-
-
-def test_find_duplicate_face_owner_local_128d():
-    import src.pipelines.face_pipeline as fp
-
-    query = [1.0] + [0.0] * 127
-    assert fp.find_duplicate_face_owner(query, [(STUDENT, [1.0] + [0.0] * 127)]) == STUDENT
-    assert fp.find_duplicate_face_owner(query, [(STUDENT, [0.0, 1.0] + [0.0] * 126)]) is None
 
 
 # ---------------------------------------------------------------------------

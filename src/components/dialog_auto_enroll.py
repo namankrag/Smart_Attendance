@@ -7,7 +7,7 @@ RLS hides classes from students who are not enrolled yet.
 
 Phase 2.1: the ``?join-code`` query param is cleared as soon as this
 dialog opens (audit 31) so the code does not linger in the URL or
-re-trigger on refresh; validation (including expiry for v1 codes)
+re-trigger on refresh; validation
 lives in ``src/ui/join_codes.py``.
 """
 
@@ -17,15 +17,7 @@ from src.database.rest_db import (
     join_subject_by_code,
 )
 from src.components.dialog_utils import dialog_banner, note
-from src.ui.join_codes import validate_join_code as _validate_join_code_v2
-
-def validate_join_code(raw: str) -> str | None:
-    """URL-decode and validate a join code. Returns the clean code or None.
-
-    Delegates to ``src.ui.join_codes`` (time-limited v1 codes + legacy
-    bare-token codes); kept here so existing imports keep working.
-    """
-    return _validate_join_code_v2(raw)
+from src.ui.join_codes import validate_join_code
 
 
 @st.dialog("Quick Enrollment", width="medium")

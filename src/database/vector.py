@@ -41,24 +41,14 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from src.database.config import supabase
 
-try:
-    # Phase 3: every template read/match is logged to audit_log
-    # (DPDP Act Sec. 8(5) safeguards / GDPR Art. 9 accountability;
-    # see src/database/privacy.py). Imported defensively so a missing
-    # privacy module can never break matching — logging is best-effort
-    # and never raises (see _log_template_access below).
-    from src.database.privacy import log_template_access as _privacy_log
-except ImportError:  # pragma: no cover - privacy module not present
-    _privacy_log = None  # type: ignore[assignment]
+from src.database.privacy import log_template_access
 
 FACE_VECTOR_DIM = 512
-VOICE_VECTOR_DIM = 192
 DEFAULT_TOP_K = 5
 MAX_TOP_K = 50
 
 __all__ = [
     "FACE_VECTOR_DIM",
-    "VOICE_VECTOR_DIM",
     "validate_vector",
     "match_faces",
     "find_duplicate_face_owner",
@@ -92,17 +82,14 @@ def _log_template_access(subject_id: Optional[str], matches: List[Dict[str, Any]
 
     Logs the match RPC call to audit_log via privacy.log_template_access
     (identifiers + outcome only — never an embedding). Never raises:
-    a logging failure must not break matching, and a missing privacy
-    module means "no audit sink", not "no match".
+    a logging failure must not break matching.
     """
-    if _privacy_log is None:
-        return
     try:
         for match in matches:
             sid = match.get("student_id")
             if sid is None:
                 continue
-            _privacy_log(
+            log_template_access(
                 str(sid),
                 template_kind="face",
                 action="match",
@@ -111,7 +98,7 @@ def _log_template_access(subject_id: Optional[str], matches: List[Dict[str, Any]
                 client=client,
             )
         if not matches:
-            _privacy_log(
+            log_template_access(
                 "unknown",
                 template_kind="face",
                 action="match",
@@ -179,7 +166,7 @@ def find_duplicate_face_owner(
     similarities; this helper only reports the best match). The
     duplicate threshold itself must be calibrated in Phase 2 per
     ISO/IEC 19795-1; until then the caller applies the provisional
-    0.85 cosine gate from ``db.FACE_SIMILARITY_THRESHOLD``.
+    0.85 cosine gate.
     """
     matches = match_faces(None, query_embedding, k=k, client=client)
     for match in matches:

@@ -75,9 +75,12 @@ def request_api(
         if body is not None:
             payload = json.dumps(body, default=_json_default).encode("utf-8")
             headers["Content-Type"] = "application/json"
-        req = urllib.request.Request(url, data=payload, headers=headers, method=method)
+        # The address comes from our own settings, never from a user.
+        req = urllib.request.Request(  # noqa: S310
+            url, data=payload, headers=headers, method=method
+        )
         try:
-            with urllib.request.urlopen(req, timeout=15) as response:
+            with urllib.request.urlopen(req, timeout=15) as response:  # noqa: S310  # nosec B310
                 raw = response.read()
         except urllib.error.HTTPError as exc:
             if exc.code == 401 and attempt == 0 and refresh_supabase_session():
@@ -103,11 +106,6 @@ def call_database(module: str, operation: str, args: tuple, kwargs: dict) -> Any
         body={"args": list(args), "kwargs": kwargs},
         internal=True,
     )
-
-
-def lookup_subject_by_join_code(join_code: str) -> Any:
-    code = urllib.parse.quote(join_code, safe="")
-    return request_api("GET", f"/api/v1/subjects/by-join-code/{code}")
 
 
 def join_subject_by_code(join_code: str) -> Any:
@@ -144,5 +142,55 @@ def authenticate_teacher(username: str, password: str) -> Any:
         "POST",
         "/api/v1/auth/teacher",
         body={"username": username, "password": password},
+        internal=True,
+    )
+
+
+def email_low_attendance(subject_id: str) -> Any:
+    subject = urllib.parse.quote(subject_id, safe="")
+    return request_api("POST", f"/api/v1/subjects/{subject}/low-attendance-emails")
+
+
+def check_session() -> None:
+    """Raise ``DataApiError`` when the API refuses this Google account."""
+    request_api("GET", "/api/v1/session")
+
+
+def admin_analytics() -> Any:
+    return request_api("GET", "/api/v1/admin/analytics")
+
+
+def teacher_requests() -> Any:
+    return request_api("GET", "/api/v1/admin/teacher-requests")
+
+
+def approve_teacher(auth_user_id: str) -> Any:
+    user = urllib.parse.quote(auth_user_id, safe="")
+    return request_api("POST", f"/api/v1/admin/teacher-requests/{user}/approve")
+
+
+def reject_teacher(auth_user_id: str) -> Any:
+    user = urllib.parse.quote(auth_user_id, safe="")
+    return request_api("DELETE", f"/api/v1/admin/teacher-requests/{user}")
+
+
+def find_student(usn: str) -> Any:
+    return request_api("GET", f"/api/v1/admin/students/{urllib.parse.quote(usn, safe='')}")
+
+
+def remove_student(student_id: str) -> Any:
+    student = urllib.parse.quote(student_id, safe="")
+    return request_api("DELETE", f"/api/v1/admin/students/{student}")
+
+
+def request_reset_code(role: str) -> Any:
+    return request_api("POST", f"/api/v1/auth/{role}/reset-code", internal=True)
+
+
+def reset_credential(role: str, code: str, new_credential: str) -> Any:
+    return request_api(
+        "POST",
+        f"/api/v1/auth/{role}/reset",
+        body={"code": code, "new_credential": new_credential},
         internal=True,
     )

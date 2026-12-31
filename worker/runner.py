@@ -26,6 +26,8 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 from PIL import Image
 
+from src.ui.uploads import IMAGE_FORMATS
+
 logger = logging.getLogger(__name__)
 
 __all__ = ["process_one_job", "run_face_job", "run_voice_job", "decode_wav_bytes"]
@@ -87,7 +89,7 @@ def run_face_job(payload: bytes, subject_id: Optional[str],
                  face_pipeline, ctx: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Run a group-photo face job. Returns a JSON-serialisable result."""
     try:
-        img = np.asarray(Image.open(io.BytesIO(payload)).convert("RGB"))
+        img = np.asarray(Image.open(io.BytesIO(payload), formats=IMAGE_FORMATS).convert("RGB"))
     except Exception as exc:
         raise ValueError(f"image payload is not decodable: {exc}") from exc
     if subject_id:

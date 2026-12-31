@@ -8,7 +8,7 @@ BASE_DIR = Path(__file__).resolve().parents[2]
 
 
 def _footer_html() -> str:
-    logo_b64 = img_to_base64(BASE_DIR / "img" / "NKA.png")
+    logo_b64 = img_to_base64(BASE_DIR / "static" / "nka.png")
     logo = f'<img src="data:image/png;base64,{logo_b64}" alt="NKA" />' if logo_b64 else ""
     return (
         '<div class="sa-footer">'

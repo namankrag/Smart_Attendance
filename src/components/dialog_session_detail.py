@@ -17,20 +17,8 @@ from src.components.dialog_utils import dialog_banner
 logger = logging.getLogger(__name__)
 
 
-def _call_with_teacher_id(fn, *args, teacher_id=None, **kwargs):
-    """Call a db function with teacher_id; fall back to the old signature
-    only if the db layer has not landed the ownership parameter yet."""
-    if teacher_id is None:
-        return fn(*args, **kwargs)
-    try:
-        return fn(*args, teacher_id=teacher_id, **kwargs)
-    except TypeError:
-        logger.warning("%s has no teacher_id parameter yet", getattr(fn, "__name__", fn))
-        return fn(*args, **kwargs)
-
-
 @st.dialog("Session Details", width="large")
-def session_detail_dialog(subject_id, timestamp, subject_name, filter_type, teacher_id=None):
+def session_detail_dialog(subject_id, timestamp, subject_name, filter_type, teacher_id):
     """
     Show present or absent students for a specific attendance session,
     with a toggle button beside each student.
@@ -46,7 +34,7 @@ def session_detail_dialog(subject_id, timestamp, subject_name, filter_type, teac
     filter_type : str
         'present' → show present students with Mark-Absent buttons.
         'absent'  → show absent students with Mark-Present buttons.
-    teacher_id : int | str, optional
+    teacher_id : str
         Owning teacher, passed to the db layer for ownership checks.
     """
     is_present_view = filter_type == "present"
@@ -55,9 +43,7 @@ def session_detail_dialog(subject_id, timestamp, subject_name, filter_type, teac
     dialog_banner(title, subtitle=str(subject_name), theme=theme)
 
     try:
-        details = _call_with_teacher_id(
-            get_session_details, subject_id, timestamp, teacher_id=teacher_id
-        )
+        details = get_session_details(subject_id, timestamp, teacher_id=teacher_id)
     except Exception:
         logger.exception("Failed to load session details")
         st.error("Could not load session details. Please try again.")
@@ -97,9 +83,7 @@ def session_detail_dialog(subject_id, timestamp, subject_name, filter_type, teac
                     "Mark absent", key=f"mark_absent_{log_id}", type="secondary", width="stretch"
                 ):
                     try:
-                        _call_with_teacher_id(
-                            update_attendance_status, log_id, False, teacher_id=teacher_id
-                        )
+                        update_attendance_status(log_id, False, teacher_id=teacher_id)
                     except Exception:
                         logger.exception("Failed to mark student absent")
                         st.error("Could not update attendance. Please try again.")
@@ -111,9 +95,7 @@ def session_detail_dialog(subject_id, timestamp, subject_name, filter_type, teac
                     "Mark present", key=f"mark_present_{log_id}", type="primary", width="stretch"
                 ):
                     try:
-                        _call_with_teacher_id(
-                            update_attendance_status, log_id, True, teacher_id=teacher_id
-                        )
+                        update_attendance_status(log_id, True, teacher_id=teacher_id)
                     except Exception:
                         logger.exception("Failed to mark student present")
                         st.error("Could not update attendance. Please try again.")

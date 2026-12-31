@@ -16,9 +16,8 @@ services:
     ports:
       - "8501:8501"
     environment:
-      # The UI reaches both REST data routes and ML jobs at the worker.
+      # The worker image also serves the REST data routes.
       DATA_API_URL: http://worker:8000
-      ML_WORKER_URL: http://worker:8000
       # This must match the worker's .env value; it is not a Supabase key.
       API_INTERNAL_TOKEN: ${API_INTERNAL_TOKEN:-}
     volumes:

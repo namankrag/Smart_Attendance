@@ -1,7 +1,7 @@
 """Phase 0 mocked test setup.
 
 No network, no Supabase keys, no Streamlit/dlib execution.
-- streamlit / supabase / httpx / dlib / resemblyzer / librosa are stubbed
+- streamlit / supabase / httpx / dlib are stubbed
   in sys.modules before any src.* import.
 - A FakeSupabase implements the PostgREST-style chain used by
   src/database/* (table/select/eq/gte/order/limit/range/insert/update/
@@ -107,6 +107,7 @@ for _n in (
 ):
     setattr(st, _n, lambda *a, **k: None)
 st.query_params = {}
+st.context = types.SimpleNamespace(cookies={})
 sys.modules["streamlit"] = st
 
 # ---- supabase stub ----
@@ -152,10 +153,8 @@ httpx.ClientOptions = ClientOptions
 sys.modules["httpx"] = httpx
 
 # ---- heavy ML stubs (never executed in Phase 0 tests) ----
-for _name in ("dlib", "face_recognition_models", "resemblyzer", "librosa"):
+for _name in ("dlib", "face_recognition_models"):
     sys.modules[_name] = types.ModuleType(_name)
-sys.modules["resemblyzer"].VoiceEncoder = object
-sys.modules["resemblyzer"].preprocess_wav = lambda x: x
 
 sys.path.insert(0, __file__.rsplit("/tests/", 1)[0])
 
@@ -175,7 +174,7 @@ class Query:
         self.select_str = None
         self._limit = None
         self._range = None
-        self._order = None
+        self._order = []
         self._op = "select"
         self._insert = None
         self._update = None
@@ -214,7 +213,7 @@ class Query:
         return self
 
     def order(self, col, desc=False):
-        self._order = (col, desc)
+        self._order.append((col, desc))  # like PostgREST: later calls break ties
         return self
 
     def insert(self, data):
@@ -317,8 +316,7 @@ class Query:
             self.fake.tables[self.table] = kept
             return Resp(out)
         matched = [r for r in rows if self._match(r)]
-        if self._order:
-            col, desc = self._order
+        for col, desc in reversed(self._order):
             matched.sort(key=lambda r: str(r.get(col) or ""), reverse=desc)
         count = len(matched) if self._count == "exact" else None
         if self._range is not None:

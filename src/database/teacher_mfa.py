@@ -1,12 +1,12 @@
 """Require a Supabase TOTP factor before opening the teacher dashboard."""
 
+import logging
 import re
 from typing import Any
 
 import streamlit as st
 
 from src.database.auth_session import (
-    SUPABASE_ACCESS_TOKEN_KEY,
     SUPABASE_REFRESH_TOKEN_KEY,
     _jwt_is_expired,
     get_authenticated_supabase_client,
@@ -15,8 +15,10 @@ from src.database.auth_session import (
     store_supabase_session,
 )
 
+logger = logging.getLogger(__name__)
+
 _PENDING_FACTOR_KEY = "_teacher_mfa_pending_factor_id"
-_PENDING_SECRET_KEY = "_teacher_mfa_pending_secret"
+_PENDING_SECRET_KEY = "_teacher_mfa_pending_secret"  # noqa: S105 - a session key
 _CODE_KEY = "teacher_mfa_code"
 
 
@@ -51,7 +53,12 @@ def _persist_auth_session(client: Any) -> None:
         store_supabase_session(access_token, refresh_token)
 
 
-def _begin_enrollment(mfa: Any) -> None:
+def _begin_enrollment(mfa: Any, factors: Any) -> None:
+    # Supabase refuses a second factor with the same name, and the secret of a
+    # setup abandoned in another session cannot be shown again. Start over.
+    for factor in _field(factors, "all", []) or []:
+        if _field(factor, "factor_type") == "totp" and _field(factor, "status") == "unverified":
+            mfa.unenroll({"factor_id": _field(factor, "id")})
     response = _response_data(
         mfa.enroll({"factor_type": "totp", "friendly_name": "Teacher authenticator"})
     )
@@ -132,7 +139,7 @@ def require_teacher_mfa() -> bool:
                 factor_id = st.session_state.get(_PENDING_FACTOR_KEY)
                 secret = st.session_state.get(_PENDING_SECRET_KEY)
                 if not factor_id or not secret:
-                    _begin_enrollment(mfa)
+                    _begin_enrollment(mfa, factors)
                     factor_id = st.session_state[_PENDING_FACTOR_KEY]
                     secret = st.session_state[_PENDING_SECRET_KEY]
                 title = "Set up multi-factor authentication"
@@ -158,7 +165,8 @@ def require_teacher_mfa() -> bool:
                 _persist_auth_session(client)
                 st.rerun()
         return False
-    except Exception:
+    except Exception as exc:
         # Fail closed; keep implementation details and credentials out of logs/UI.
+        logger.error("MFA step failed: %s %s", type(exc).__name__, getattr(exc, "code", ""))
         st.error("Multi-factor authentication is unavailable. Please try again later.")
         return False

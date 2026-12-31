@@ -126,3 +126,21 @@ def test_all_timestamps_timestamptz():
         stripped = line.strip()
         if stripped.startswith("created_at") or stripped.startswith("expires_at"):
             assert "timestamptz" in line
+
+
+def test_migration_018_saves_together_and_keeps_the_first_join_date():
+    sql = MIGRATION.with_name("018_atomic_attendance_and_rejoin_date.sql").read_text(
+        encoding="utf-8"
+    )
+    save = sql.split("function public.save_attendance_session")[1].split("$$;")[0]
+    assert "security invoker" in save and "teacher_owns_subject" in save
+    assert "insert into public.attendance_sessions" in save
+    assert "insert into public.attendance_logs" in save
+    assert "before insert on public.subject_students" in sql
+
+
+def test_019_class_templates_only_for_the_students_teacher():
+    sql = MIGRATION.with_name("019_class_face_templates.sql").read_text(encoding="utf-8")
+    assert "and public.teacher_teaches_student(s.student_id)" in sql  # also requires MFA
+    function = "function public.get_class_face_templates(uuid[])"
+    assert f"revoke all on {function} from public, anon" in sql

@@ -11,14 +11,17 @@ Rules:
   (Phase 0 audit 30: an unguarded ``datetime.fromisoformat`` crashed
   the Records page). Callers must handle ``None`` as "unknown time".
 - All stored timestamps are UTC ``timestamptz`` (migrations 001/004);
-  rendering in the user's time zone is the UI's job — this helper only
-  parses, it never reformats.
+  :func:`to_local` turns them into college time for people to read.
 """
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
+
+# Every user is at one college in India. A fixed offset is exact (no daylight
+# saving) and, unlike ZoneInfo, needs no time zone files in the image.
+LOCAL_TZ = timezone(timedelta(hours=5, minutes=30))
 
 
 def parse_iso_timestamp(value: Any) -> Optional[datetime]:
@@ -48,13 +51,15 @@ def parse_iso_timestamp(value: Any) -> Optional[datetime]:
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
 
 
-def format_iso_timestamp(value: Any) -> str:
-    """Format a timestamp for display, or ``"N/A"`` when it cannot be parsed.
-
-    Never raises. The format is deliberately fixed (UTC) — callers that
-    need the user's time zone must convert the aware datetime first.
-    """
+def to_local(value: Any) -> Optional[datetime]:
+    """The timestamp in college time, or ``None`` when it cannot be parsed."""
     parsed = parse_iso_timestamp(value)
+    return parsed.astimezone(LOCAL_TZ) if parsed else None
+
+
+def format_iso_timestamp(value: Any) -> str:
+    """Format a timestamp in college time, or ``"N/A"`` when it cannot be parsed."""
+    parsed = to_local(value)
     if parsed is None:
         return "N/A"
     return parsed.strftime("%Y-%m-%d %I:%M %p")

@@ -9,117 +9,51 @@ exceptions / DB details are logged, never shown in the UI.
 
 import html
 import logging
-from typing import Any, Dict
 
 import streamlit as st
 import pandas as pd
 
+from src.ui.attendance_pdf import attendance_pdf
 from src.ui.base_layout import style_bg_dashboard, style_base_layout
+from src.ui.data_api import DataApiError, email_low_attendance
 from src.components.header import header_dashboard, theme_toggle
 from src.components.footer import footer_dashboard
 from src.database.rest_db import (
     get_teacher_subjects,
+    get_teacher_attendance_totals,
+    get_teacher_sessions,
+    get_teacher_subject_attendance_roster,
+    iter_attendance_csv,
 )
-
-# Phase 1 collaborators. Imported defensively like the Phase 0 ones:
-# a missing collaborator degrades to a generic UI message, not a crash
-# or a direct-Supabase fallback.
-try:
-    from src.database.rest_db import (
-        teacher_login_with_rehash,
-        update_teacher_password_hash,
-        get_attendance_records,
-        count_attendance_for_teacher,
-        get_session_counts,
-        get_teacher_attendance_totals,
-        get_teacher_subject_attendance_roster,
-        iter_attendance_csv,
-        delete_attendance_session,
-    )
-except ImportError:  # pragma: no cover
-    teacher_login_with_rehash = None  # type: ignore[assignment]
-    update_teacher_password_hash = None  # type: ignore[assignment]
-    get_attendance_records = None  # type: ignore[assignment]
-    count_attendance_for_teacher = None  # type: ignore[assignment]
-    get_session_counts = None  # type: ignore[assignment]
-    get_teacher_attendance_totals = None  # type: ignore[assignment]
-    get_teacher_subject_attendance_roster = None  # type: ignore[assignment]
-    iter_attendance_csv = None  # type: ignore[assignment]
-    delete_attendance_session = None  # type: ignore[assignment]
-
-try:
-    from src.database.auth import hash_password
-except ImportError:  # pragma: no cover
-    hash_password = None  # type: ignore[assignment]
-
-try:
-    from src.database.auth_session import (
-        SupabaseNonceMismatchError,
-        require_google_login,
-        require_supabase_auth,
-        clear_session_on_logout,
-    )
-except ImportError:  # pragma: no cover
-    require_google_login = None  # type: ignore[assignment]
-    require_supabase_auth = None  # type: ignore[assignment]
-    clear_session_on_logout = None  # type: ignore[assignment]
-    SupabaseNonceMismatchError = RuntimeError  # type: ignore[assignment,misc]
-
-try:
-    from src.database.teacher_mfa import require_teacher_mfa
-except ImportError:  # pragma: no cover
-    require_teacher_mfa = None  # type: ignore[assignment]
-
-# Phase 1: one shared ISO-parsing helper (never crashes on bad input).
+from src.database.auth_session import (
+    SupabaseNonceMismatchError,
+    require_college_account,
+    require_google_login,
+    require_supabase_auth,
+    clear_session_on_logout,
+)
+from src.database.teacher_mfa import require_teacher_mfa
 from src.database.timeutil import format_iso_timestamp
-
-# Phase 1: structured server-side error logging with correlation IDs.
 from src.components.dialog_create_subject import create_subject_dialog
 from src.components.subject_card import subject_card
 from src.components.dialog_share_subject import share_subject
 from src.components.dialog_add_photo import add_photos_dialog
 from src.pipelines.face_pipeline import predict_attendance_batch
-from src.screen.teacher_jobs import present_attendance_result
-from src.components.dialog_voice_attend import voice_attendance
+from src.screen.teacher_auth import teacher_scrn_login, teacher_scrn_register
+from src.screen.teacher_jobs import _student_from_enrollment_node, present_attendance_result
+from src.screen.teacher_roster import _roster_import_ui, subject_label
 from src.components.dialog_delete_subject import confirm_delete_subject
 from src.components.dialog_delete_attendance_session import confirm_delete_attendance_session
 from src.components.dialog_session_detail import session_detail_dialog
 
-try:
-    from src.database.rest_db import get_student_for_login
-except ImportError:  # pragma: no cover
-    get_student_for_login = None  # type: ignore[assignment]
-
-try:
-    from src.database.roster import parse_roster_csv
-except ImportError:  # pragma: no cover - roster module has not landed yet
-    parse_roster_csv = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 
 # Page sizes for the paginated db functions.
 SUBJECTS_PAGE_SIZE = 100
 ENROLLED_PAGE_SIZE = 500
-RECORDS_PAGE_SIZE = 200
+SESSIONS_PAGE_SIZE = 20
 ROSTER_PAGE_SIZE = 100
-
-
-def _paginated(fn, *args, limit: int, offset: int = 0, **kwargs):
-    """Call a db function with limit/offset; fall back to the unpaginated
-    signature only if the db layer has not landed the paginated form yet."""
-    try:
-        return fn(*args, limit=limit, offset=offset, **kwargs)
-    except TypeError:
-        logger.warning("%s has no limit/offset parameters yet", getattr(fn, "__name__", fn))
-        return fn(*args, **kwargs)
-
-
-def _student_from_enrollment_node(node: Dict[str, Any]) -> Dict[str, Any]:
-    """Enrolled-student rows may be nested (``{"students": {...}}``) or flat."""
-    nested = node.get("students")
-    if isinstance(nested, dict):
-        return nested
-    return node
 
 
 def teacher_screen():
@@ -127,14 +61,7 @@ def teacher_screen():
     # teacher username/password step. Without a Google session this
     # redirects to st.login and stops; the screen body never runs
     # logged-out.
-    if require_google_login is None:
-        logger.error("require_google_login is unavailable; refusing teacher screen")
-        st.error("Sign-in is unavailable right now. Please try again later.")
-        return
     require_google_login()
-    if require_supabase_auth is None:
-        st.error("Database sign-in is unavailable right now. Please try again later.")
-        return
     try:
         require_supabase_auth()
     except SupabaseNonceMismatchError as exc:
@@ -151,8 +78,9 @@ def teacher_screen():
 
     style_bg_dashboard()
     style_base_layout()
+    require_college_account()
 
-    if require_teacher_mfa is None or not require_teacher_mfa():
+    if not require_teacher_mfa():
         return
 
     if "teacher_data" in st.session_state:
@@ -224,16 +152,9 @@ def teacher_navigation():
         ):
             # Phase 1: clear EVERY namespaced session key on logout, not
             # just the handful this used to pop (audit 39).
-            if clear_session_on_logout is not None:
-                clear_session_on_logout()
-            else:
-                st.session_state.is_logged_in = False
-                st.session_state.pop("teacher_data", None)
-                st.session_state.pop("current_teacher_tab", None)
-                st.session_state.pop("attendance_images", None)
-                st.session_state.pop("last_saved_attendance", None)
-                st.session_state["login_type"] = None
-            st.rerun()
+            clear_session_on_logout()
+            # Not st.rerun(): it can drop the message that ends the Google login.
+            st.stop()
         theme_toggle("sidebar_teacher")
 
 
@@ -276,7 +197,7 @@ def take_attendance():
                     st.rerun()
 
     try:
-        subjects = _paginated(get_teacher_subjects, teacher_id, limit=SUBJECTS_PAGE_SIZE, offset=0)
+        subjects = get_teacher_subjects(teacher_id, limit=SUBJECTS_PAGE_SIZE, offset=0)
     except Exception:
         logger.exception("Failed to load teacher subjects")
         st.error("Could not load your subjects. Please try again.")
@@ -285,7 +206,7 @@ def take_attendance():
         st.warning("No subjects yet. Open Manage Subjects to create your first course.")
         return
 
-    sub_opts = {f"{s['name']} ({s['subject_code']})": s["subject_id"] for s in subjects}
+    sub_opts = {subject_label(s): s["subject_id"] for s in subjects}
     with st.container(border=True):
         st.caption("STEP 1 · SUBJECT")
         col1, col2 = st.columns([3, 1], vertical_alignment="bottom")
@@ -339,11 +260,11 @@ def take_attendance():
     with st.container(border=True):
         st.caption("STEP 3 · MARK ATTENDANCE")
         st.html(
-            '<p class="sa-lead" style="margin:0 0 .6rem;">Match the photos above, or take a '
-            "spoken roll call instead.</p>"
+            '<p class="sa-lead" style="margin:0 0 .6rem;">Match the photos above to the class '
+            "list. You can correct the result before and after saving.</p>"
         )
 
-        c1, c2, c3 = st.columns([1, 1.35, 1.35])
+        c1, c2 = st.columns([1, 2])
         with c1:
             if st.button(
                 "Clear Photos",
@@ -365,90 +286,60 @@ def take_attendance():
                 key="btn_analyze_faces",
             ):
                 with st.spinner("Matching faces to the class list..."):
-                    if get_teacher_subject_attendance_roster is None:
-                        logger.error("Teacher-safe attendance roster is unavailable")
+                    try:
+                        enrolled_stud = get_teacher_subject_attendance_roster(selected_sub_id,
+                            limit=ENROLLED_PAGE_SIZE,
+                            offset=0,
+                        )
+                    except Exception:
+                        logger.exception("Failed to load enrolled students")
                         st.error("Could not load enrolled students. Please try again.")
-                    else:
-                        try:
-                            enrolled_stud = _paginated(
-                                get_teacher_subject_attendance_roster,
-                                selected_sub_id,
-                                limit=ENROLLED_PAGE_SIZE,
-                                offset=0,
-                            )
-                        except Exception:
-                            logger.exception("Failed to load enrolled students")
-                            st.error("Could not load enrolled students. Please try again.")
-                            enrolled_stud = None
-                        if enrolled_stud is not None:
-                            if not enrolled_stud:
-                                st.warning("No students are enrolled in this subject yet.")
-                            else:
-                                enrolled_sids = []
-                                for node in enrolled_stud:
-                                    stud = _student_from_enrollment_node(node)
-                                    sid = stud.get("student_id")
-                                    if sid is not None:
-                                        enrolled_sids.append(sid)
-                                # Students are enrolled with the legacy
-                                # 128-D dlib model in students.face_embedding.
-                                # The ONNX worker expects 512-D templates from
-                                # face_embeddings, which this app does not yet
-                                # create. Keep matching on the same model and
-                                # stored templates as the working main branch.
-                                try:
-                                    all_detected_ids = predict_attendance_batch(
-                                        st.session_state.attendance_images,
-                                        candidate_ids=enrolled_sids,
-                                        distance_threshold=0.38,
+                        enrolled_stud = None
+                    if enrolled_stud is not None:
+                        if not enrolled_stud:
+                            st.warning("No students are enrolled in this subject yet.")
+                        else:
+                            enrolled_sids = []
+                            for node in enrolled_stud:
+                                stud = _student_from_enrollment_node(node)
+                                sid = stud.get("student_id")
+                                if sid is not None:
+                                    enrolled_sids.append(sid)
+                            # Students are enrolled with the legacy
+                            # 128-D dlib model in students.face_embedding.
+                            # The ONNX worker expects 512-D templates from
+                            # face_embeddings, which this app does not yet
+                            # create. Keep matching on the same model and
+                            # stored templates as the working main branch.
+                            try:
+                                all_detected_ids = predict_attendance_batch(
+                                    st.session_state.attendance_images,
+                                    candidate_ids=enrolled_sids,
+                                    distance_threshold=0.38,
+                                )
+                            except Exception as exc:
+                                logger.exception("Face attendance analysis failed")
+                                if "migrations/007_student_self_enrollment.sql" in str(exc):
+                                    st.error(str(exc))
+                                else:
+                                    st.error(
+                                        "Could not analyze the photos. Check the server logs "
+                                        "and try again."
                                     )
-                                except Exception as exc:
-                                    logger.exception("Face attendance analysis failed")
-                                    if "migrations/007_student_self_enrollment.sql" in str(exc):
-                                        st.error(str(exc))
-                                    else:
-                                        st.error(
-                                            "Could not analyze the photos. Check the server logs "
-                                            "and try again."
-                                        )
-                                    all_detected_ids = None
-                                if all_detected_ids is not None:
-                                    if not all_detected_ids:
-                                        st.warning(
-                                            "No enrolled students were recognized in these photos. "
-                                            "Use a clear, front-facing photo and confirm each "
-                                            "student has a saved face profile."
-                                        )
-                                    present_attendance_result(
-                                        enrolled_stud,
-                                        all_detected_ids,
-                                        selected_sub_id,
-                                        selected_label,
+                                all_detected_ids = None
+                            if all_detected_ids is not None:
+                                if not all_detected_ids:
+                                    st.warning(
+                                        "No enrolled students were recognized in these photos. "
+                                        "Use a clear, front-facing photo and confirm each "
+                                        "student has a saved face profile."
                                     )
-        with c3:
-            if st.button(
-                "Voice Attendance",
-                type="tertiary",
-                width="stretch",
-                icon=":material/mic:",
-                key="btn_voice_modal",
-            ):
-                voice_attendance(selected_sub_id)
-
-
-# Phase 2 split: roster import lives in teacher_roster.py, auth screens
-# in teacher_auth.py; re-exported here so existing imports keep working.
-from src.screen.teacher_auth import (  # noqa: E402, F401
-    _public_teacher_record,
-    register_teacher_action,
-    teacher_scrn_login,
-    teacher_scrn_register,
-)
-from src.screen.teacher_roster import (  # noqa: E402, F401
-    _parse_roster_result,
-    _roster_import_ui,
-    _row_usn,
-)
+                                present_attendance_result(
+                                    enrolled_stud,
+                                    all_detected_ids,
+                                    selected_sub_id,
+                                    selected_label,
+                                )
 
 
 def manage_subjects():
@@ -473,7 +364,7 @@ def manage_subjects():
             create_subject_dialog(teacher_id)
 
     try:
-        subjects = _paginated(get_teacher_subjects, teacher_id, limit=SUBJECTS_PAGE_SIZE, offset=0)
+        subjects = get_teacher_subjects(teacher_id, limit=SUBJECTS_PAGE_SIZE, offset=0)
     except Exception:
         logger.exception("Failed to load teacher subjects")
         st.error("Could not load your subjects. Please try again.")
@@ -492,9 +383,19 @@ def manage_subjects():
 
         def make_footer(bound_sub=sub, idx=i):
             def footer():
-                col_share, col_delete = st.container(
+                col_roster, col_share, col_delete = st.container(
                     key=f"sa_actions_sub_{bound_sub['subject_id']}"
-                ).columns(2)
+                ).columns(3)
+                with col_roster:
+                    if st.button(
+                        "Attendance",
+                        key=f"roster_{bound_sub['subject_id']}_{idx}",
+                        icon=":material/group:",
+                        width="stretch",
+                    ):
+                        subject_roster_attendance_dialog(
+                            str(bound_sub["subject_id"]), str(bound_sub["name"])
+                        )
                 with col_share:
                     if st.button(
                         "Share Code",
@@ -538,9 +439,6 @@ def manage_subjects():
 @st.dialog("Course Roster & Attendance", width="large")
 def subject_roster_attendance_dialog(subject_id: str, subject_name: str) -> None:
     st.subheader(f"{subject_name} — Enrolled Students")
-    if get_teacher_subject_attendance_roster is None:
-        st.error("The course roster is unavailable. Please try again later.")
-        return
 
     roster = []
     offset = 0
@@ -585,35 +483,59 @@ def subject_roster_attendance_dialog(subject_id: str, subject_name: str) -> None
         width="stretch",
     )
 
+    low = sum(s["attendance_pct"] is not None and s["attendance_pct"] < 75 for s in roster)
+    if low and st.button(
+        f"Email {low} student(s) below 75%",
+        icon=":material/mail:",
+        type="primary",
+        key="btn_email_low_attendance",
+        help="Each student gets their own figures, at most once every 24 hours.",
+    ):
+        try:
+            with st.spinner("Sending emails..."):
+                result = email_low_attendance(subject_id)
+        except DataApiError as exc:
+            st.error(str(exc))
+        else:
+            parts = [f"{result['sent']} email(s) sent."]
+            if result["remaining"]:
+                parts.append(f"{result['remaining']} still to send: click again.")
+            if result["recent"]:
+                parts.append(f"{result['recent']} already emailed in the last 24 hours.")
+            if result["no_email"]:
+                parts.append(f"{result['no_email']} have no Google account linked.")
+            (st.success if result["sent"] else st.info)(" ".join(parts))
+
 
 @st.fragment
-def _session_cards(summary, teacher_id):
+def _session_cards(sessions, teacher_id):
     """One card per saved session, with its present/absent/enrolled/delete actions.
 
     A fragment: clicking a card button reruns only this list with the rows the
     page already loaded, so a dialog opens without re-querying every count.
     The dialogs call st.rerun() after a change, which refreshes the whole page.
     """
-    for _, row in summary.iterrows():
-        present = int(row["Present_Count"])
-        total = int(row["Total_Count"])
+    for session in sessions:
+        session_id, subject_id = session["session_id"], session["subject_id"]
+        logs = session["attendance_logs"]
+        # The details dialog finds a session's rows by their own timestamp.
+        timestamp = logs[0]["timestamp"] if logs else session["started_at"]
+        time_text = format_iso_timestamp(timestamp)
+        subject = session["subjects"]["name"]
+        present = sum(log["is_present"] for log in logs)
+        total = len(logs)
         absent = total - present
         pct = round(present / total * 100) if total else 0
-        raw_session_id = row["session_id"]
-        session_id = None if pd.isna(raw_session_id) else str(raw_session_id)
-        session_key = session_id or str(row["ts_group"] or "unknown")
 
         # Same 75% / 40% thresholds as subject_card and the student view.
         tone = "ok" if pct >= 75 else "warn" if pct >= 40 else "bad"
-        subject_name = html.escape(str(row["Subject"]))
-        subject_code = html.escape(str(row["Subject Code"]))
-        time_label = html.escape(str(row["Time"]))
         card_html = (
             '<div class="sa-card sa-card--bare">'
             '<div class="sa-card__head"><div>'
-            f'<p class="sa-card__title">{subject_name}</p>'
-            f'<div class="sa-card__meta"><span class="sa-badge">{subject_code}</span>'
-            f"<span>{time_label}</span></div></div>"
+            f'<p class="sa-card__title">{html.escape(subject)}</p>'
+            '<div class="sa-card__meta">'
+            f'<span class="sa-badge">{html.escape(session["subjects"]["subject_code"])}</span>'
+            f"<span>{time_text}</span></div></div>"
             f'<span class="sa-pct sa-tone-{tone}">{pct}%</span></div>'
             f'<div class="sa-meter"><span class="sa-fill-{tone}" style="width:{pct}%;"></span></div>'
             "</div>"
@@ -621,100 +543,51 @@ def _session_cards(summary, teacher_id):
         with st.container(border=True):
             st.html(card_html)
 
-            with st.container(key=f"sa_actions_{row['subject_id']}_{session_key}"):
+            with st.container(key=f"sa_actions_{session_id}"):
                 b1, b2, b3, b4 = st.columns(4)
-                with b1:
-                    if st.button(
-                        f"{present} present",
-                        key=f"pres_{row['subject_id']}_{session_key}",
-                        icon=":material/check_circle:",
-                        width="stretch",
-                    ):
-                        session_detail_dialog(
-                            int(row["subject_id"])
-                            if str(row["subject_id"]).isdigit()
-                            else row["subject_id"],
-                            row["raw_timestamp"],
-                            str(row["Subject"]),
-                            "present",
-                            teacher_id=teacher_id,
-                        )
-                with b2:
-                    if st.button(
-                        f"{absent} absent",
-                        icon=":material/cancel:",
-                        width="stretch",
-                        key=f"abs_{row['subject_id']}_{session_key}",
-                        type="secondary",
-                    ):
-                        session_detail_dialog(
-                            int(row["subject_id"])
-                            if str(row["subject_id"]).isdigit()
-                            else row["subject_id"],
-                            row["raw_timestamp"],
-                            str(row["Subject"]),
-                            "absent",
-                            teacher_id=teacher_id,
-                        )
-                with b3:
-                    if st.button(
-                        f"{total} enrolled",
-                        icon=":material/group:",
-                        key=f"tot_{row['subject_id']}_{session_key}",
-                        type="secondary",
-                        width="stretch",
-                    ):
-                        subject_roster_attendance_dialog(
-                            str(row["subject_id"]), str(row["Subject"])
-                        )
-                with b4:
-                    if not session_id or delete_attendance_session is None:
-                        st.button(
-                            "Delete session",
-                            disabled=True,
-                            width="stretch",
-                            help=(
-                                "This session cannot be deleted because its session ID is unavailable."
-                                if not session_id
-                                else "Session deletion is unavailable right now."
-                            ),
-                            key=f"delete_session_unavailable_{row['subject_id']}_{session_key}",
-                        )
-                    elif st.button(
-                        "Delete session",
-                        icon=":material/delete:",
-                        type="secondary",
-                        width="stretch",
-                        key=f"delete_session_{row['subject_id']}_{session_key}",
-                    ):
-                        confirm_delete_attendance_session(
-                            str(session_id),
-                            str(row["Subject"]),
-                            str(row["Time"]),
-                            teacher_id,
-                        )
+                if b1.button(
+                    f"{present} present",
+                    key=f"pres_{session_id}",
+                    icon=":material/check_circle:",
+                    width="stretch",
+                ):
+                    session_detail_dialog(
+                        subject_id, timestamp, subject, "present", teacher_id=teacher_id
+                    )
+                if b2.button(
+                    f"{absent} absent",
+                    key=f"abs_{session_id}",
+                    icon=":material/cancel:",
+                    width="stretch",
+                ):
+                    session_detail_dialog(
+                        subject_id, timestamp, subject, "absent", teacher_id=teacher_id
+                    )
+                if b3.button(
+                    f"{total} enrolled",
+                    key=f"tot_{session_id}",
+                    icon=":material/group:",
+                    width="stretch",
+                ):
+                    subject_roster_attendance_dialog(subject_id, subject)
+                if b4.button(
+                    "Delete session",
+                    key=f"delete_session_{session_id}",
+                    icon=":material/delete:",
+                    width="stretch",
+                ):
+                    confirm_delete_attendance_session(session_id, subject, time_text, teacher_id)
 
 
 def attendance_records():
-    """Attendance Records — Phase 1: paginated, filterable, CSV export.
+    """Saved sessions, one page at a time, with totals and CSV/PDF export.
 
-    Records are loaded ONE page at a time, filtered server-side
-    by subject; the totals in the tiles come from SQL
-    counts (``count_attendance_for_teacher`` / ``get_session_counts``),
-    never from loading every row (Phase 0 audit 9, 23, 24, 50).
-    Percentages are rounded, not truncated (audit 50). Timestamps are
-    parsed with the shared helper, never an unguarded fromisoformat
-    (audit 30). All dynamic strings in the HTML below go through
-    ``html.escape`` (audit 40).
+    The totals come from SQL counts, never from loading every row.
     """
     teacher_id = st.session_state.teacher_data["teacher_id"]
 
-    if get_attendance_records is None or count_attendance_for_teacher is None:
-        logger.error("Phase 1 records helpers are unavailable")
-        st.error("Could not load attendance records. Please try again.")
-        return
     try:
-        subjects = _paginated(get_teacher_subjects, teacher_id, limit=SUBJECTS_PAGE_SIZE, offset=0)
+        subjects = get_teacher_subjects(teacher_id, limit=SUBJECTS_PAGE_SIZE, offset=0)
     except Exception:
         logger.exception("Failed to load teacher subjects")
         st.error("Could not load attendance records. Please try again.")
@@ -733,55 +606,27 @@ def attendance_records():
     # --- Filters (namespaced keys so logout clears them) ------------------
     subject_labels = {"All subjects": None}
     for s in subjects or []:
-        subject_labels[f"{s.get('name', 'Subject')} ({s.get('subject_code', '')})"] = s.get(
-            "subject_id"
-        )
-    subject_label = st.selectbox(
+        subject_labels[subject_label(s)] = s["subject_id"]
+    selected_label = st.selectbox(
         "Subject",
         options=list(subject_labels.keys()),
         key="smartclass_records_subject",
     )
-    subject_filter = subject_labels.get(subject_label)
+    subject_filter = subject_labels.get(selected_label)
 
     # --- Totals from SQL counts (not from loaded rows) --------------------
-    # One RPC (migration 013) instead of 2 counts + 1 call per subject.
     try:
         totals = get_teacher_attendance_totals(teacher_id, subject_id=subject_filter)
-        total_logs = totals["total_logs"]
-        total_present = totals["total_present"]
-        total_sessions = totals["total_sessions"]
     except Exception:
-        # shortcut: until migrations/013 is applied this costs one failed call
-        # plus the old counts; delete this branch once 013 is applied everywhere.
-        logger.warning(
-            "teacher_attendance_totals unavailable (apply migrations/013); "
-            "using separate counts",
-            exc_info=True,
-        )
-        try:
-            total_logs = count_attendance_for_teacher(teacher_id, subject_id=subject_filter)
-            total_present = count_attendance_for_teacher(
-                teacher_id, subject_id=subject_filter, is_present=True
-            )
-        except Exception:
-            logger.exception("Failed to count attendance records")
-            st.error("Could not load attendance records. Please try again.")
-            return
-        total_sessions = 0
-        if get_session_counts is not None:
-            scoped_subjects = [
-                s
-                for s in (subjects or [])
-                if subject_filter is None or s.get("subject_id") == subject_filter
-            ]
-            for s in scoped_subjects:
-                try:
-                    total_sessions += int(get_session_counts(s["subject_id"]).get("total_classes", 0))
-                except Exception:
-                    logger.exception("Session count failed for subject %s", s.get("subject_id"))
+        logger.exception("Failed to count attendance records")
+        st.error("Could not load attendance records. Please try again.")
+        return
+    total_logs = totals["total_logs"]
+    total_present = totals["total_present"]
+    total_sessions = totals["total_sessions"]
     avg_pct = round(total_present / total_logs * 100) if total_logs else 0
 
-    if total_logs == 0:
+    if total_sessions == 0:
         st.html(
             '<div class="sa-empty">'
             '<p class="sa-empty__title">No sessions saved yet</p>'
@@ -790,16 +635,16 @@ def attendance_records():
         )
         return
 
-    # --- One page of records, newest first --------------------------------
-    total_pages = max(1, -(-total_logs // RECORDS_PAGE_SIZE))
+    # --- One page of sessions, newest first --------------------------------
+    total_pages = max(1, -(-total_sessions // SESSIONS_PAGE_SIZE))
     page = int(st.session_state.get("smartclass_records_page", 0) or 0)
     page = max(0, min(page, total_pages - 1))
     try:
-        records = get_attendance_records(
+        sessions = get_teacher_sessions(
             teacher_id,
             subject_id=subject_filter,
-            limit=RECORDS_PAGE_SIZE,
-            offset=page * RECORDS_PAGE_SIZE,
+            limit=SESSIONS_PAGE_SIZE,
+            offset=page * SESSIONS_PAGE_SIZE,
         )
     except Exception:
         logger.exception("Failed to load attendance records")
@@ -810,63 +655,35 @@ def attendance_records():
     # db.iter_attendance_csv). Building it on every page load cost a database
     # round trip per page of records. The download button lives for this run
     # only, so it never offers a stale file.
-    if iter_attendance_csv is not None and st.button(
-        "Export CSV", icon=":material/download:", key="btn_export_records_csv"
-    ):
+    export = None
+    with st.container(horizontal=True):
+        for kind in ("csv", "pdf"):
+            if st.button(
+                f"Export {kind.upper()}",
+                icon=":material/download:",
+                key=f"btn_export_records_{kind}",
+            ):
+                export = kind
+    if export:
         try:
-            csv_text = "".join(iter_attendance_csv(teacher_id, subject_id=subject_filter))
+            content = "".join(iter_attendance_csv(teacher_id, subject_id=subject_filter))
+            if export == "pdf":
+                content = attendance_pdf(content, selected_label)
         except Exception:
             # Export is a convenience, not the page: log, tell the user, continue.
-            logger.exception("Attendance CSV export failed")
-            st.error("Could not build the CSV export. Please try again.")
+            logger.exception("Attendance %s export failed", export)
+            st.error(f"Could not build the {export.upper()} export. Please try again.")
         else:
             st.download_button(
-                "Download attendance_records.csv",
-                data=csv_text,
-                file_name="attendance_records.csv",
-                mime="text/csv",
+                f"Download attendance_records.{export}",
+                data=content,
+                file_name=f"attendance_records.{export}",
+                mime="text/csv" if export == "csv" else "application/pdf",
                 icon=":material/download:",
                 type="primary",
                 on_click="ignore",
-                key="btn_download_records_csv",
+                key=f"btn_download_records_{export}",
             )
-
-    # Session cards below group THIS page's records by session.
-    data = []
-    for r in records:
-        ts = r.get("timestamp")
-        sub_info = r.get("subjects") or {}
-        data.append(
-            {
-                "raw_timestamp": ts,
-                "ts_group": ts.split(".")[0] if ts else None,
-                "session_id": r.get("session_id"),
-                "Time": format_iso_timestamp(ts),
-                "Subject": sub_info.get("name", "Unknown"),
-                "Subject Code": sub_info.get("subject_code", "N/A"),
-                "subject_id": r.get("subject_id"),
-                "is_present": bool(r.get("is_present", False)),
-            }
-        )
-
-    df = pd.DataFrame(data)
-    summary = (
-        df.groupby(
-            [
-                "session_id",
-                "raw_timestamp",
-                "ts_group",
-                "Time",
-                "Subject",
-                "Subject Code",
-                "subject_id",
-            ],
-            dropna=False,
-        )
-        .agg(Present_Count=("is_present", "sum"), Total_Count=("is_present", "count"))
-        .reset_index()
-        .sort_values("raw_timestamp", ascending=False)
-    )
 
     tiles = (
         ("", total_sessions, "Sessions"),
@@ -884,7 +701,7 @@ def attendance_records():
         + "</div>"
     )
 
-    _session_cards(summary, teacher_id)
+    _session_cards(sessions, teacher_id)
 
     # --- Pagination controls (Phase 1) --------------------------------------
     p_col1, p_col2, p_col3 = st.columns([1, 2, 1])
@@ -893,7 +710,7 @@ def attendance_records():
             st.session_state["smartclass_records_page"] = page - 1
             st.rerun()
     with p_col2:
-        st.caption(f"Page {page + 1} of {total_pages} • {total_logs} record(s)")
+        st.caption(f"Page {page + 1} of {total_pages} • {total_sessions} session(s)")
     with p_col3:
         if st.button("Next →", disabled=page + 1 >= total_pages, key="btn_records_next"):
             st.session_state["smartclass_records_page"] = page + 1
