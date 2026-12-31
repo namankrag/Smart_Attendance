@@ -553,6 +553,59 @@ def _handle_pin_login(identifier: str, pin: str) -> None:
     st.rerun()
 
 
+def _handle_face_login(identifier: str, photo: Any) -> None:
+    """Face login: rate-limit first, then lookup, then a 1:1 check of the claimed profile.
+
+    Fails closed on every failure path. A photo the screening rejects is not
+    compared, so it does not count as a failed attempt.
+    """
+    identifier = (identifier or "").strip()
+    if not identifier:
+        st.warning("Enter your Student ID or USN first.")
+        return
+    try:
+        allowed, _retry = _login_allowed(identifier, "face")
+        if not allowed:
+            st.error(GENERIC_LOCKOUT_ERROR)
+            return
+        claimed = get_student_for_login(identifier)
+        if not claimed:
+            _record_login_attempt(identifier, False, "face")
+            st.error(GENERIC_LOGIN_ERROR)
+            return
+    except Exception:
+        logger.exception("Face login lookup failed")
+        st.error("Could not reach the attendance database. Please try again.")
+        return
+    if not claimed.get("face_embedding"):
+        st.info("No face is saved for this profile. Sign in with your Student ID and PIN.")
+        return
+    try:
+        img = Image.open(photo, formats=IMAGE_FORMATS).convert("RGB")
+        result = _verify_face_1to1(img, claimed)
+        if result["is_live"]:
+            # Inside the try: an attempt that cannot be counted must not sign anyone in.
+            _record_login_attempt(identifier, bool(result["matched"]), "face")
+    except Exception:
+        logger.exception("Face login check failed")
+        st.error("Could not check your photo. Take another one, or sign in with your PIN.")
+        return
+    if not result["is_live"]:
+        st.error(f"Photo check: {result['liveness_message']}")
+        st.caption(LIVENESS_NOTE)
+    elif result["matched"]:
+        _set_student_session(claimed)
+        st.toast(f"Welcome back, {claimed.get('name', 'Student')}.")
+        st.rerun()
+    elif result["num_faces"] != 1:
+        st.warning("Make sure only your face is visible, in good light, and try again.")
+    else:
+        st.info(
+            "Face did not match the record for that Student ID/USN. "
+            "Check the ID/USN, or sign in with your PIN."
+        )
+
+
 def student_screen():
     # Phase 1 Google-first (Option A): Google sign-in precedes any
     # USN + face/PIN step. Without a Google session this redirects to
@@ -652,57 +705,8 @@ def student_screen():
                     width="stretch",
                     key="btn_verify_face_login",
                 ):
-                    img = Image.open(photo_src, formats=IMAGE_FORMATS).convert("RGB")
-                    with st.spinner("Verifying live presence & biometric signature..."):
-                        is_live, liveness_msg = validate_liveness(img)
-                        if not is_live:
-                            st.error(f"Liveness check: {liveness_msg}")
-                            st.caption(LIVENESS_NOTE)
-                        else:
-                            identifier = (login_face_id or "").strip()
-                            if not identifier:
-                                st.warning("Enter your Student ID or USN first.")
-                            else:
-                                allowed, _retry = _login_allowed(identifier, "face")
-                                if not allowed:
-                                    st.error(GENERIC_LOCKOUT_ERROR)
-                                else:
-                                    try:
-                                        claimed = get_student_for_login(identifier)
-                                    except Exception:
-                                        logger.exception("Face login lookup failed")
-                                        claimed = None
-                                        st.error(GENERIC_LOGIN_ERROR)
-                                    if claimed is None:
-                                        _record_login_attempt(identifier, False, "face")
-                                        st.error(GENERIC_LOGIN_ERROR)
-                                    else:
-                                        # 1:1 verification ONLY against the
-                                        # claimed student's template. No 1:N
-                                        # predict_attendance, no get_all_students.
-                                        matched, num_faces = _verify_face_1to1(img, claimed)
-                                        _record_login_attempt(identifier, bool(matched), "face")
-                                        if matched:
-                                            _set_student_session(claimed)
-                                            st.toast(
-                                                f"Welcome back, {claimed.get('name', 'Student')}."
-                                            )
-                                            st.rerun()
-                                        elif num_faces == 0:
-                                            st.warning(
-                                                "No face detected. Face the camera in good light and try "
-                                                    "again."
-                                            )
-                                        elif num_faces is not None and num_faces > 1:
-                                            st.warning(
-                                                "More than one face is in the frame. Make sure only you"
-                                                    " are visible."
-                                            )
-                                        else:
-                                            st.info(
-                                                "Face did not match the record for that Student ID/USN."
-                                                    " Check the ID/USN or register below."
-                                            )
+                    with st.spinner("Checking your photo..."):
+                        _handle_face_login(login_face_id, photo_src)
 
             if st.button(
                 "Register a new student profile",

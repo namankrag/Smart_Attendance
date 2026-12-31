@@ -95,14 +95,14 @@ def _validate_pin(pin: str) -> Tuple[bool, Optional[str]]:
 
 def _verify_face_1to1(
     img: Image.Image, student: Dict[str, Any]
-) -> Tuple[bool, Optional[int]]:
-    """Verify ``img`` against ONLY ``student``'s template; never a 1:N search."""
+) -> Dict[str, Any]:
+    """Screen ``img`` and verify it against ONLY ``student``'s template; never a 1:N search."""
     kwargs: Dict[str, Any] = {}
     # Reuse the profile already fetched for this login attempt. This keeps
     # verification scoped to the exact claimed row and avoids a second DB read.
     if "face_embedding" in student:
         kwargs["gallery_embeddings"] = student.get("face_embedding")
-    result = predict_one_to_one(
+    return predict_one_to_one(
         img,
         student.get("student_id"),
         distance_threshold=0.38,
@@ -110,4 +110,3 @@ def _verify_face_1to1(
         is_single_face=True,
         **kwargs,
     )
-    return result["matched"], result["num_faces"]

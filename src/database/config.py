@@ -102,7 +102,15 @@ def _cache_resource(func):
 
 @lru_cache(maxsize=1)
 def _http_pool():
-    return httpx.Client(timeout=get_client_timeout_seconds(), follow_redirects=True)
+    # httpx drops idle connections after 5 s by default, so a click after a short
+    # pause paid for a new TLS connection (0.1-0.5 s) before its first query.
+    return httpx.Client(
+        timeout=get_client_timeout_seconds(),
+        follow_redirects=True,
+        limits=httpx.Limits(
+            max_connections=100, max_keepalive_connections=20, keepalive_expiry=300
+        ),
+    )
 
 
 def create_supabase_client(url: str, key: str) -> Client:

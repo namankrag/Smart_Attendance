@@ -44,7 +44,7 @@ from src.screen.teacher_jobs import _student_from_enrollment_node, present_atten
 from src.screen.teacher_roster import _roster_import_ui, subject_label
 from src.components.dialog_delete_subject import confirm_delete_subject
 from src.components.dialog_delete_attendance_session import confirm_delete_attendance_session
-from src.components.dialog_session_detail import session_detail_dialog
+from src.components.dialog_session_detail import session_detail_dialog, usn_order
 
 
 logger = logging.getLogger(__name__)
@@ -460,6 +460,7 @@ def subject_roster_attendance_dialog(subject_id: str, subject_name: str) -> None
         st.info("No students are enrolled in this course yet.")
         return
 
+    roster.sort(key=lambda student: usn_order(student["usn"]))
     st.caption(f"{len(roster)} enrolled student(s)")
     st.dataframe(
         pd.DataFrame(

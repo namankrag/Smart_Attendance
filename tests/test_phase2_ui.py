@@ -191,3 +191,12 @@ def test_unreadable_photo_is_reported(monkeypatch):
     monkeypatch.setattr(dialog_add_photo.st, "toast", lambda msg, **k: toasts.append(msg))
     assert dialog_add_photo._add_images_to_state([io.BytesIO(b"not an image")]) == 0
     assert len(toasts) == 1 and toasts[0].startswith("1 file(s) skipped")
+
+
+def test_students_sort_by_usn_number():
+    from src.components.dialog_session_detail import usn_order
+
+    usns = ["LEGACY-10", "1CS21CS031", "LEGACY-12", None, "legacy-6", "1CS21CS004", "LEGACY-7"]
+    assert sorted(usns, key=usn_order) == [
+        None, "1CS21CS004", "1CS21CS031", "legacy-6", "LEGACY-7", "LEGACY-10", "LEGACY-12"
+    ]

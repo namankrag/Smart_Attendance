@@ -8,6 +8,7 @@ where they are inserted into ``st.html`` markup.
 
 import html
 import logging
+import re
 
 import streamlit as st
 
@@ -15,6 +16,12 @@ from src.database.rest_db import get_session_details, update_attendance_status
 from src.components.dialog_utils import dialog_banner
 
 logger = logging.getLogger(__name__)
+
+
+def usn_order(usn):
+    """Sort key that compares digits as numbers, so LEGACY-7 comes before LEGACY-10."""
+    parts = re.split(r"([0-9]+)", str(usn or "").upper())
+    return [int(part) if part.isdecimal() else part for part in parts]
 
 
 @st.dialog("Session Details", width="large")
@@ -49,7 +56,10 @@ def session_detail_dialog(subject_id, timestamp, subject_name, filter_type, teac
         st.error("Could not load session details. Please try again.")
         return
 
-    filtered = [d for d in details if d.get("is_present") == is_present_view]
+    filtered = sorted(
+        (d for d in details if d.get("is_present") == is_present_view),
+        key=lambda d: usn_order((d.get("students") or {}).get("usn")),
+    )
 
     # ── Empty state ───────────────────────────────────────────────
     if not filtered:

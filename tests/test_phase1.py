@@ -163,7 +163,8 @@ def test_login_returns_to_the_requested_portal_once(monkeypatch):
 
     slots = {}
     monkeypatch.setattr(auth_sess, "_login_return", lambda key: slots.setdefault(key, {}))
-    monkeypatch.setattr(st, "session_state", {"_active_route": "students", "_pending_join_code": "CS301"})
+    state = {"_active_route": "students", "_pending_join_code": "CS301"}
+    monkeypatch.setattr(st, "session_state", state)
     monkeypatch.setattr(st.user, "is_logged_in", False)
     # The same token (0a0b0c0d0e) under two masks, as Streamlit sends it on two page loads.
     monkeypatch.setattr(st.context, "cookies", {"_streamlit_xsrf": "2|00000000|0a0b0c0d0e|1"})
@@ -453,14 +454,54 @@ def test_face_login_uses_claimed_students_gallery(monkeypatch):
         return {"matched": True, "num_faces": 1}
 
     monkeypatch.setattr(auth, "predict_one_to_one", fake_predict)
-    matched, num_faces = auth._verify_face_1to1(
+    result = auth._verify_face_1to1(
         Image.new("RGB", (8, 8)),
         {"student_id": "student-1", "face_embedding": gallery},
     )
 
-    assert (matched, num_faces) == (True, 1)
+    assert result == {"matched": True, "num_faces": 1}
     assert calls["student_id"] == "student-1"
     assert calls["gallery_embeddings"] is gallery
+
+
+def test_face_login_fails_closed(monkeypatch):
+    """Only a counted, screened, matching photo of a known profile signs in."""
+    import io
+    from PIL import Image
+    import src.screen.student_screen as ss
+
+    photo = io.BytesIO()
+    Image.new("RGB", (8, 8)).save(photo, format="PNG")
+    good = {"is_live": True, "liveness_message": "", "matched": True, "num_faces": 1}
+    row = {"student_id": "s1", "name": "A", "face_embedding": [[0.25] * 128]}
+
+    def boom(*a, **k):
+        raise RuntimeError("down")
+
+    def attempt(*, allowed=(True, 0), student=row, result=good, record=None, image=photo, **broken):
+        signed_in, attempts, checked = [], [], []
+        monkeypatch.setattr(ss, "_login_allowed", lambda *a: allowed)
+        monkeypatch.setattr(ss, "get_student_for_login", lambda *a: student)
+        monkeypatch.setattr(ss, "_verify_face_1to1", lambda *a: checked.append(1) or result)
+        monkeypatch.setattr(ss, "_record_login_attempt",
+                            record or (lambda who, ok, kind: attempts.append(ok)))
+        monkeypatch.setattr(ss, "_set_student_session", signed_in.append)
+        for name, fn in broken.items():
+            monkeypatch.setattr(ss, name, fn)
+        ss._handle_face_login("1CS21CS001", image)
+        return bool(signed_in), attempts, bool(checked)
+
+    assert attempt() == (True, [True], True)
+    assert attempt(result={**good, "matched": False}) == (False, [False], True)
+    # A photo the screening rejects never signs in, and never uses up an attempt.
+    assert attempt(result={**good, "is_live": False}) == (False, [], True)
+    assert attempt(allowed=(False, 900)) == (False, [], False)
+    assert attempt(student=None) == (False, [False], False)
+    assert attempt(student={**row, "face_embedding": None}) == (False, [], False)
+    assert attempt(image=io.BytesIO(b"not a photo")) == (False, [], False)
+    assert attempt(record=boom)[0] is False
+    for name in ("_login_allowed", "get_student_for_login", "_verify_face_1to1"):
+        assert attempt(**{name: boom}) == (False, [], False)
 
 
 def test_get_subject_by_id(monkeypatch, fake_db):
