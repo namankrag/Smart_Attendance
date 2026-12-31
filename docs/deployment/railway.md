@@ -48,7 +48,7 @@ Reset codes are sent by Supabase Auth to the Google email of the signed-in accou
 1. Under **Authentication > Emails**, edit the **Magic Link** template so that it shows the code, for example `Your SmartClass code is {{ .Token }}`. The default template sends a link, which the app cannot use.
 2. Configure custom SMTP. Supabase's built-in sender only delivers to members of the project team and has a very low hourly limit.
 
-Before you deploy, apply every migration in `migrations/` that the project does not have yet, in number order. The app calls functions from `018_atomic_attendance_and_rejoin_date.sql` (saving attendance) and `019_class_face_templates.sql` (scanning class photos), so without them those two steps fail. The app version before them keeps working after they are applied. Deploy `api` first, then `web`.
+Before you deploy, apply every migration in `migrations/` that the project does not have yet, in number order. The app calls functions from `018_atomic_attendance_and_rejoin_date.sql` (saving attendance), `019_class_face_templates.sql` (scanning class photos) and `020_subject_audit_rules_and_safe_resave.sql` (creating subjects, the audit log, saving attendance), so without them those steps fail. The app version before them keeps working after they are applied. Deploy `api` first, then `web`.
 
 ## Low-attendance emails and admin dashboard
 

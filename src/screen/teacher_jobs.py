@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Sequence
+from uuid import uuid4
 
 import pandas as pd
 
@@ -23,11 +24,13 @@ def _student_from_enrollment_node(node: Dict[str, Any]) -> Dict[str, Any]:
 
 def present_attendance_result(enrolled_stud: List[Dict[str, Any]],
                               all_detected_ids: Dict[Any, List[str]],
-                              selected_sub_id: str, selected_label: str) -> None:
+                              selected_sub_id: str, selected_label: str,
+                              failed_photos: Sequence[int] = ()) -> None:
     """Build present/absent rows from detected ids and open the result dialog.
 
     ``all_detected_ids`` maps student id -> list of sources
-    (e.g. ``["Photo 1"]``).
+    (e.g. ``["Photo 1"]``); ``failed_photos`` holds the numbers of photos that
+    could not be read.
     """
     res_rows, attend_logs = [], []
     for node in enrolled_stud:
@@ -53,6 +56,12 @@ def present_attendance_result(enrolled_stud: List[Dict[str, Any]],
             "subject_id": selected_sub_id,
             "is_present": is_present
         })
-    attend_result(pd.DataFrame(res_rows), attend_logs, subject_name=selected_label)
+    attend_result(
+        pd.DataFrame(res_rows),
+        attend_logs,
+        subject_name=selected_label,
+        session_id=str(uuid4()),
+        failed_photos=failed_photos,
+    )
 
 

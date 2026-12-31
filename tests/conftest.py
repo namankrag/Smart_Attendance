@@ -216,7 +216,7 @@ class Query:
         self._order.append((col, desc))  # like PostgREST: later calls break ties
         return self
 
-    def insert(self, data):
+    def insert(self, data, returning="representation"):
         self._op = "insert"
         self._insert = data
         return self

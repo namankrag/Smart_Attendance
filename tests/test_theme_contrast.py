@@ -24,8 +24,8 @@ def test_text_colours_meet_aa(dark):
     for name in _TEXT:
         for ground in ("bg", "surface", "raised"):
             assert _ratio(pal[name], pal[ground]) >= 4.5, (dark, name, ground)
-    # Primary buttons: btn_ink on btn, in both rest and hover states.
-    for fill in ("btn", "btn_hover"):
-        assert _ratio(pal["btn_ink"], pal[fill]) >= 4.5, (dark, fill)
+    # Primary buttons: accent_ink on accent, in both rest and hover states.
+    for fill in ("accent", "accent_hover"):
+        assert _ratio(pal["accent_ink"], pal[fill]) >= 4.5, (dark, fill)
     # Solid red confirm buttons: bad_ink on bad.
     assert _ratio(pal["bad_ink"], pal["bad"]) >= 4.5, dark

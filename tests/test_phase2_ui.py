@@ -7,6 +7,7 @@ Covers: photo staging, join codes, self-hosted fonts (no
 import io
 import sys
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 from PIL import Image
@@ -129,13 +130,15 @@ def test_teacher_jobs_present_result_uses_dialog(monkeypatch):
     monkeypatch.setattr(
         teacher_jobs,
         "attend_result",
-        lambda df, logs, subject_name=None: seen.setdefault("called", (df, logs, subject_name)),
+        lambda df, logs, **k: seen.setdefault("called", (df, logs, k)),
     )
     teacher_jobs.present_attendance_result(
-        [{"student_id": "s1", "name": "Asha"}], {"s1": ["Photo 1"]}, "sub-1", "Maths (MPW)"
+        [{"student_id": "s1", "name": "Asha"}], {"s1": ["Photo 1"]}, "sub-1", "Maths (MPW)", [2]
     )
-    df, logs, subject_name = seen["called"]
-    assert subject_name == "Maths (MPW)"
+    df, logs, extra = seen["called"]
+    assert extra["subject_name"] == "Maths (MPW)"
+    assert extra["failed_photos"] == [2]
+    assert UUID(extra["session_id"])
     assert df.iloc[0]["Status"] == "✅ Present"
     assert logs[0]["is_present"] is True
 
@@ -157,17 +160,32 @@ def test_discard_keeps_photos_but_save_clears_them(monkeypatch):
     logs = [{"student_id": "s1", "subject_id": "sub-1", "is_present": True}]
     saved = []
     monkeypatch.setattr(dar, "save_attendance_session",
-                        lambda *a: saved.append(a) or {"session_id": "x"})
+                        lambda *a, **k: saved.append((a, k)) or {"session_id": "x"})
     for button, photos in (("Discard & Close", ["photo"]), ("Save and Confirm", [])):
         ui = MagicMock(session_state=State(
             attendance_images=["photo"], teacher_data={"teacher_id": "t1"}))
         ui.columns.side_effect = lambda n: [MagicMock() for _ in range(n)]
         ui.button.side_effect = lambda label, chosen=button, **k: label == chosen
         monkeypatch.setattr(dar, "st", ui)
-        dar.attend_result(None, logs, "Maths")
+        dar.attend_result(None, logs, "Maths", session_id="x", failed_photos=[2])
         assert ui.session_state["attendance_images"] == photos
         ui.error.assert_not_called()
-    assert saved == [("sub-1", "t1", "face", logs)]
+        assert ui.warning.call_args.args[0].startswith("Photo 2 could not be read")
+    assert saved == [(("sub-1", "t1", "face", logs), {"session_id": "x"})]
+
+
+def test_batch_names_the_photos_that_failed(monkeypatch):
+    from src.pipelines import face_pipeline as fp
+
+    def predict(img, **k):
+        if img[0] == 0:
+            raise ValueError("unreadable")
+        return {"s1": True}, [], 1
+
+    monkeypatch.setattr(fp, "predict_attendance", predict)
+    assert fp.predict_attendance_batch([[1], [0], [1]]) == ({"s1": ["Photo 1", "Photo 3"]}, [2])
+    with pytest.raises(RuntimeError, match="All classroom photos failed"):
+        fp.predict_attendance_batch([[0], [0]])
 
 
 def test_psd_named_as_image_is_rejected_before_decoding():

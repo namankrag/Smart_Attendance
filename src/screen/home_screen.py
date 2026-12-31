@@ -1,13 +1,13 @@
+from pathlib import Path
+
 import streamlit as st
 
 from src.components.header import header_home
 from src.components.footer import footer_home
 from src.ui.base_layout import style_base_layout, style_bg_home
+from src.ui.images import image_file
 
-
-def _img_3d(name: str, w: int, h: int, cls: str) -> str:
-    """A pre-rendered 3D object; the intrinsic size reserves its space while it loads."""
-    return f'<img src="/app/static/3d-{name}.webp" width="{w}" height="{h}" alt="" class="{cls}">'
+_IMG_DIR = Path(__file__).resolve().parents[2] / "img"
 
 
 # Sample sessions cycled in the hero: the product's own result screen,
@@ -69,11 +69,7 @@ def _hero_slide(s: int, session) -> str:
 
 def _hero_preview() -> str:
     slides = "".join(_hero_slide(s, session) for s, session in enumerate(_SAMPLE_SESSIONS))
-    return (
-        '<div class="sa-stage" aria-hidden="true">'
-        f'{_img_3d("camera", 440, 391, "sa-3d sa-3d--camera")}'
-        f'<div class="sa-card sa-preview"><div class="sa-slides">{slides}</div></div></div>'
-    )
+    return f'<div class="sa-card sa-preview" aria-hidden="true"><div class="sa-slides">{slides}</div></div>'
 
 
 def _portal(kicker: str, title: str, text: str) -> str:
@@ -109,7 +105,9 @@ def home_screen(student_page, teacher_page):
         with st.container(border=True, height="stretch", key="sa_portal_student"):
             image_col, text_col = st.columns([1, 2.4], vertical_alignment="center")
             with image_col:
-                st.html(_img_3d("student", 440, 380, "sa-portal-img"))
+                img = image_file(_IMG_DIR / "student.png")
+                if img:
+                    st.image(img, width=130)
             with text_col:
                 st.html(
                     _portal(
@@ -133,7 +131,9 @@ def home_screen(student_page, teacher_page):
         with st.container(border=True, height="stretch", key="sa_portal_teacher"):
             image_col, text_col = st.columns([1, 2.4], vertical_alignment="center")
             with image_col:
-                st.html(_img_3d("teacher", 393, 440, "sa-portal-img"))
+                img = image_file(_IMG_DIR / "teacher.png")
+                if img:
+                    st.image(img, width=130)
             with text_col:
                 st.html(
                     _portal(

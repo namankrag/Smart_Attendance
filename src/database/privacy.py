@@ -88,7 +88,6 @@ __all__ = [
     "has_active_consent",
     "record_parental_consent",
     "has_parental_consent",
-    "get_student_dob",
     "is_under_18",
     "require_biometric_enrolment_allowed",
     "log_template_access",
@@ -196,7 +195,8 @@ def _audit(action: str, actor_id: Optional[str], details: Dict[str, Any],
     }
     db = supabase if client is None else client
     try:
-        db.table("audit_log").insert(row).execute()
+        # minimal: users may add audit rows but not read them back.
+        db.table("audit_log").insert(row, returning="minimal").execute()
     except Exception:
         # Audit failure must not break the flow; it is logged
         # server-side so the operator notices the gap.
@@ -408,30 +408,6 @@ def has_parental_consent(student_id: str) -> bool:
         .execute()
     )
     return bool(response.data)
-
-
-def get_student_dob(student_id: str) -> Optional[str]:
-    """A student's recorded date_of_birth ("YYYY-MM-DD"), or None.
-
-    Returns None when the student has no DOB on file (all rows
-    created before migration 005) — callers must decide what
-    "unknown age" means for their flow; the registration flow fails
-    closed on unknown age, while re-enrolment can only enforce the
-    gate for students whose DOB is known (see docs/privacy/dpia.md).
-    """
-    if not isinstance(student_id, str) or not student_id.strip():
-        raise ValueError("student_id must be a non-empty string")
-    response = (
-        supabase.table("students")
-        .select("student_id, date_of_birth")
-        .eq("student_id", student_id.strip())
-        .limit(1)
-        .execute()
-    )
-    rows = response.data or []
-    if not rows:
-        return None
-    return rows[0].get("date_of_birth")
 
 
 def require_biometric_enrolment_allowed(

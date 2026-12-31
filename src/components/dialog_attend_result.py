@@ -11,10 +11,22 @@ logger = logging.getLogger(__name__)
 
 
 @st.dialog("Attendance Report", width="large")
-def attend_result(df, logs, subject_name: str = ""):
-    """Review an attendance run, then save it or discard it."""
+def attend_result(df, logs, subject_name: str = "", *, session_id: str, failed_photos=()):
+    """Review an attendance run, then save it or discard it.
+
+    ``session_id`` stays the same for every click on Save, so a retry after a
+    lost reply cannot count the class twice.
+    """
     sub_title = f"Review before saving • {subject_name}" if subject_name else "Review before saving"
     dialog_banner("Attendance Report", subtitle=sub_title, theme="teal")
+
+    if failed_photos:
+        names = ", ".join(f"Photo {n}" for n in failed_photos)
+        st.warning(
+            f"{names} could not be read. Students who are only in "
+            f"{'that photo' if len(failed_photos) == 1 else 'those photos'} are listed as absent. "
+            "Discard, replace the photo and analyze again, or correct the marks after saving."
+        )
 
     present = sum(1 for log in logs if log.get("is_present"))
     total = len(logs)
@@ -44,6 +56,7 @@ def attend_result(df, logs, subject_name: str = ""):
                     st.session_state.teacher_data["teacher_id"],
                     "face",
                     logs,
+                    session_id=session_id,
                 )
                 st.session_state.last_saved_attendance = {
                     "subject_name": subject_name,
@@ -60,4 +73,7 @@ def attend_result(df, logs, subject_name: str = ""):
                 # ID; the UI gets a generic message + the reference,
                 # never a stack trace or DB error text (audit 41).
                 ref = log_exception(logger, "attendance_save_failed")
-                st.error(f"Could not save attendance. Please try again. (Ref: {ref})")
+                st.error(
+                    "Could not save attendance. Press Save and Confirm again; the class "
+                    f"will not be counted twice. (Ref: {ref})"
+                )

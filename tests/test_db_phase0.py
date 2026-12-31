@@ -121,19 +121,29 @@ def test_save_attendance_is_one_all_or_nothing_call(monkeypatch, fake_db):
     assert fake_db.last_rpc is None
 
     fake_db.rpc_data["save_attendance_session"] = {"session_id": "s-1"}
-    assert dbmod.save_attendance_session(SUBJECT, TEACHER, "face", records) == {
-        "session_id": "s-1"
-    }
+    assert dbmod.save_attendance_session(
+        SUBJECT, TEACHER, "face", records, session_id="s-1"
+    ) == {"session_id": "s-1"}
     assert fake_db.last_rpc == (
         "save_attendance_session",
         {
             "p_subject_id": SUBJECT,
             "p_method": "face",
             "p_records": [{"student_id": STUDENT, "is_present": True, "confidence": None}],
+            "p_session_id": "s-1",
         },
     )
     # No separate writes that could half succeed.
     assert not fake_db.tables["attendance_sessions"] and not fake_db.tables["attendance_logs"]
+
+
+def test_student_attendance_pages_newest_first(monkeypatch, fake_db):
+    monkeypatch.setattr(dbmod, "supabase", fake_db)
+    fake_db.tables["attendance_logs"] = [
+        {"id": n, "student_id": STUDENT, "timestamp": f"2026-01-{n:02}"} for n in (2, 3, 1)
+    ]
+    pages = [dbmod.get_student_attendance(STUDENT, limit=2, offset=n) for n in (0, 2)]
+    assert [[row["id"] for row in page] for page in pages] == [[3, 2], [1]]
 
 
 def test_is_face_registered_checks_every_student_and_template(monkeypatch, fake_db):

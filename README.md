@@ -121,7 +121,7 @@ flowchart LR
 - **Railway web image** (`Dockerfile.ui`, `requirements-ui.txt`): public Streamlit UI, dlib face enrollment and matching, and the UI-to-API client.
 - **Railway API image** (`Dockerfile.api`, `requirements-api.txt`): private authenticated REST routes under `/api/v1`; health check at `/healthz`. User JWTs are forwarded so Supabase RLS remains active. The service-role key is held by this API service only.
 - **Optional worker image** (`Dockerfile.worker`, `worker/requirements.txt`): separate ONNX face and voice inference code with `/jobs`, `/readyz`, and model verification endpoints. It is not deployed in the current Railway profile and requires model artifacts described in [worker/README.md](worker/README.md).
-- **Database:** Supabase Auth and PostgreSQL with RLS and pgvector support. The repository contains migrations 001–019; check the live project migration status before relying on a feature.
+- **Database:** Supabase Auth and PostgreSQL with RLS and pgvector support. The repository contains migrations 001–020; check the live project migration status before relying on a feature.
 - **Raw media:** project documentation describes in-memory handling and deletion after inference. Review each active path and its deployed configuration when assessing retention. See `docs/privacy/dpia.md`.
 
 ---
@@ -146,9 +146,9 @@ Smart_Attendance/
 ├── .streamlit/               # config.toml (XSRF/CORS on), secrets.toml.example
 ├── docs/deployment/          # Railway service and environment configuration
 ├── docs/privacy/             # privacy-notice.md, dpia.md, cancelable-templates.md
-├── img/                      # Original full-size artwork
-├── migrations/               # 001-019 (016: low-attendance emails, admin analytics; 017: teacher approval; 018: atomic attendance save; 019: class face templates)
-├── static/                   # 3D renders, fonts, small logos, install manifest and icons (served publicly)
+├── migrations/               # 001-020 (016: low-attendance emails, admin analytics; 017: teacher approval; 018: atomic attendance save; 019: class face templates; 020: subject and audit rules, safe re-save)
+├── img/                      # Home page artwork
+├── static/                   # Fonts, small logos, install manifest and icons (served publicly)
 ├── scripts/                  # evaluate_biometrics.py, pin_hash_helper.py
 ├── src/
 │   ├── database/
@@ -250,7 +250,7 @@ For the full local UI + worker stack, use `docker compose up --build` (UI on :85
 
 ## 🗄️ Database Schema
 
-Apply the migrations in `migrations/` (001–019) — the table below is a summary, not the DDL. Key tables:
+Apply the migrations in `migrations/` (001–020) — the table below is a summary, not the DDL. Key tables:
 
 | Table | Columns |
 |---|---|
@@ -392,7 +392,7 @@ Use this system for low-stakes classroom attendance with a teacher present, keep
 ### Privacy and engineering controls in the repository
 - **Privacy, DPDP Act 2023 + GDPR Art. 9** (see [Privacy](#-privacy--legal-dpdp--gdpr) and `docs/privacy/`): plain-language notice (Sec. 5), versioned consent records with withdrawal (Sec. 6(1), 6(4)), verifiable parental consent for under-18s with a fail-closed gate (Sec. 9(1)), erasure on withdrawal/purpose end (Sec. 8(7)), access summary (Sec. 11), correction + "Delete My Biometric Data" self-service (Sec. 12), grievance contact — **currently a placeholder, must be filled in before deployment** (Sec. 8(9), 8(10) / Sec. 13).
 - **Non-biometric fallback:** PIN login + teacher manual marking, stated in the UI as working with no penalty, so biometric consent is genuinely free.
-- **Template-access audit logging:** every template read/match is written to `audit_log` (UI `match_faces`, worker gallery load + match) with identifiers + counts only — never vectors, photos or audio.
+- **Template-access audit logging:** every load of class templates for a photo scan (migration 020) and every `match_faces` call is written to `audit_log` with identifiers + counts only — never vectors, photos or audio.
 - **Engineering:** locked dependencies (`requirements-ui.lock`, `worker/requirements.lock`, Python 3.11), GitHub Actions CI (ruff, mypy, bandit, pip-audit, pytest), MIT `LICENSE`, `.streamlit/secrets.toml.example` + `.env.example` (placeholders only), XSRF/CORS protection on (dev container fixed, audit 44), confirmation dialog for unenrol, transactional subject delete (`delete_subject_tx`, migration 005).
 - **Operational follow-up:** verify migrations in the live Supabase project; replace the grievance contact placeholder; complete the legacy date-of-birth backfill used by the under-18 gate; and review retention and deletion operations. Templates remain plain vectors without app-level encryption or cancelable-template rotation, and worker PAD/anti-spoofing remains unevaluated.
 

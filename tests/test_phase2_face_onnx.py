@@ -23,7 +23,6 @@ from worker.face_onnx import (  # noqa: E402
     ONNXModel,
     SCRFDDetector,
     align_face,
-    feature_norm_quality,
     hungarian_match,
     nms,
     tile_image,
@@ -70,13 +69,6 @@ def test_align_face_identity_landmarks():
     out = align_face(img, _ARC_FACE_DST.copy())
     assert out.shape == (112, 112, 3)
     assert np.abs(out.astype(int) - img.astype(int)).mean() < 3
-
-
-def test_feature_norm_quality_gate():
-    ok, norm = feature_norm_quality(np.ones(512) * 2.0, min_norm=5.0)
-    assert ok and norm == pytest.approx(float(np.linalg.norm(np.ones(512) * 2.0)))
-    ok, _ = feature_norm_quality(np.ones(512) * 0.01, min_norm=5.0)
-    assert not ok
 
 
 def test_cosine_similarities():

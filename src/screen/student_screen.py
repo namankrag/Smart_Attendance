@@ -158,7 +158,12 @@ def student_dashboard():
     with st.spinner("Loading your subjects..."):
         try:
             enrollments = get_student_subjects(stud_id)
-            raw_logs = get_student_attendance(stud_id, limit=1000)
+            # All pages: a record left out here would count as a missed class.
+            raw_logs = []
+            while page := get_student_attendance(stud_id, limit=1000, offset=len(raw_logs)):
+                raw_logs.extend(page)
+                if len(page) < 1000:
+                    break
         except Exception:
             logger.exception("Failed to load student dashboard data")
             st.error("Could not load your subjects. Please try again.")

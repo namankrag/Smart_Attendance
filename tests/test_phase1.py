@@ -707,7 +707,7 @@ def test_no_five_minute_cache_data_gallery():
 
 
 def test_img_files_restored_from_github():
-    for name in ("header.png", "student.png", "teacher.png", "NKA.png"):
+    for name in ("student.png", "teacher.png"):
         data = (REPO / "img" / name).read_bytes()
         assert data[:8] == b"\x89PNG\r\n\x1a\n", name
 

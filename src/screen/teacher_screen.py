@@ -312,14 +312,14 @@ def take_attendance():
                             # create. Keep matching on the same model and
                             # stored templates as the working main branch.
                             try:
-                                all_detected_ids = predict_attendance_batch(
+                                all_detected_ids, failed_photos = predict_attendance_batch(
                                     st.session_state.attendance_images,
                                     candidate_ids=enrolled_sids,
                                     distance_threshold=0.38,
                                 )
                             except Exception as exc:
                                 logger.exception("Face attendance analysis failed")
-                                if "migrations/007_student_self_enrollment.sql" in str(exc):
+                                if "migrations/019_class_face_templates.sql" in str(exc):
                                     st.error(str(exc))
                                 else:
                                     st.error(
@@ -339,6 +339,7 @@ def take_attendance():
                                     all_detected_ids,
                                     selected_sub_id,
                                     selected_label,
+                                    failed_photos,
                                 )
 
 

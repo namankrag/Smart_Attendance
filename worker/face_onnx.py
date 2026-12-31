@@ -56,7 +56,6 @@ __all__ = [
     "tile_image",
     "nms",
     "align_face",
-    "feature_norm_quality",
     "hungarian_match",
     "cosine_similarities",
     "ModelUnavailableError",
@@ -210,18 +209,6 @@ def cosine_similarities(query: np.ndarray, gallery: np.ndarray) -> np.ndarray:
     qn = q / (np.linalg.norm(q) + 1e-10)
     gn = g / (np.linalg.norm(g, axis=1, keepdims=True) + 1e-10)
     return gn @ qn
-
-
-def feature_norm_quality(embedding_raw: np.ndarray, min_norm: float) -> Tuple[bool, float]:
-    """AdaFace/MagFace-style quality gate (arXiv:2204.00964, arXiv:2103.06627).
-
-    The L2 norm of the (pre-normalisation) embedding correlates with
-    image quality: blurry / occluded / badly lit faces produce
-    low-norm features. Returns ``(passes, norm)``; enrolments below
-    ``min_norm`` must be rejected, detections below it flagged.
-    """
-    norm = float(np.linalg.norm(np.asarray(embedding_raw, dtype=np.float32)))
-    return norm >= min_norm, norm
 
 
 def hungarian_match(

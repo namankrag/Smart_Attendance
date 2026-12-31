@@ -597,7 +597,7 @@ def get_student_subjects(
 def get_student_attendance(
     student_id: str, limit: int = DEFAULT_PAGE_SIZE, offset: int = 0
 ) -> List[Dict[str, Any]]:
-    """Return ONE page of attendance records for a student (explicit columns)."""
+    """Return ONE page of a student's attendance records, newest first."""
     student_id = _require_id(student_id, "student_id")
     limit, offset = _validate_pagination(limit, offset)
     response = (
@@ -607,6 +607,8 @@ def get_student_attendance(
             "subjects(subject_id, subject_code, name), attendance_sessions(started_at)"
         )
         .eq("student_id", student_id)
+        .order("timestamp", desc=True)
+        .order("id")  # tie-break, so pages never repeat or skip a record
         .range(offset, offset + limit - 1)
         .execute()
     )
@@ -615,12 +617,19 @@ def get_student_attendance(
 
 @db_retry_write
 def save_attendance_session(
-    subject_id: str, teacher_id: str, method: str, records: List[Dict[str, Any]]
+    subject_id: str,
+    teacher_id: str,
+    method: str,
+    records: List[Dict[str, Any]],
+    *,
+    session_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Save a class session and its records together; return the session row.
 
-    One Postgres function (migration 018) does both writes, so a failure
+    One Postgres function (migration 020) does both writes, so a failure
     leaves nothing behind: a session without records marks everyone absent.
+    Saving again with the same ``session_id`` (a UUID the caller chose)
+    returns the stored session instead of adding a second class.
     The teacher must own the subject (``PermissionError`` otherwise).
     ``method`` is one of ``face`` / ``voice`` / ``manual`` / ``pin``. Each
     record needs ``student_id`` and ``is_present``; ``confidence`` is optional.
@@ -645,6 +654,7 @@ def save_attendance_session(
                 }
                 for row in records
             ],
+            "p_session_id": session_id,
         },
     ).execute()
     return response.data

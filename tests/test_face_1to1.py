@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 from src.pipelines.face_pipeline import (
     cosine_similarity, verify_face_1to1,
-    FACE_MATCH_DISTANCE_THRESHOLD, FACE_GALLERY_MIN_COSINE,
+    FACE_MATCH_DISTANCE_THRESHOLD,
 )
 
 
@@ -40,10 +40,6 @@ def test_verify_1to1_matches_only_claimed_student():
 def test_verify_1to1_empty_gallery_fails_closed():
     matched, dist, _ = verify_face_1to1(_unit([0.5]*128), [])
     assert matched is False and math.isinf(dist)
-
-
-def test_gallery_threshold_is_strict():
-    assert FACE_GALLERY_MIN_COSINE >= 0.8
 
 
 def test_liveness_docstring_is_honest():

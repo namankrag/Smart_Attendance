@@ -144,3 +144,14 @@ def test_019_class_templates_only_for_the_students_teacher():
     assert "and public.teacher_teaches_student(s.student_id)" in sql  # also requires MFA
     function = "function public.get_class_face_templates(uuid[])"
     assert f"revoke all on {function} from public, anon" in sql
+
+
+def test_020_lets_users_audit_themselves_and_resave_safely():
+    sql = MIGRATION.with_name("020_subject_audit_rules_and_safe_resave.sql").read_text(
+        encoding="utf-8"
+    )
+    assert "on conflict (session_id) do nothing" in sql
+    assert "for insert to authenticated" in sql  # audit rows stay unreadable
+    assert "and public.teacher_teaches_student(s.student_id)" in sql  # also requires MFA
+    save = "function public.save_attendance_session(uuid, text, jsonb, uuid)"
+    assert f"revoke all on {save} from public, anon" in sql

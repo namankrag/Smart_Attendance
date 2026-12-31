@@ -20,7 +20,7 @@ created, calls = [], []
 fakes = dict(
     require_google_login=lambda: None, require_supabase_auth=lambda: None,
     require_college_account=lambda: None, forgot_credential_button=lambda *a: None,
-    get_student_subjects=lambda sid: [], get_student_attendance=lambda sid, limit: [],
+    get_student_subjects=lambda sid: [], get_student_attendance=lambda sid, limit, offset: [],
     get_access_summary=lambda sid: {
         "student": {}, "face_templates": {"count": 1}, "voice_templates": {"count": 0},
         "attendance": {"total_logs": 0}},
@@ -76,6 +76,19 @@ with mock.patch.multiple(s, **fakes):
     with mock.patch.object(s, "get_access_summary", side_effect=AssertionError):
         at.run()  # five queries, so not before the student opens the section
         assert not at.exception and not at.error, (at.exception, at.error)
+
+    # A student with more records than one page holds: none may turn into an absence.
+    logs = [{"id": n, "subject_id": "m", "is_present": True, "timestamp": f"t{n}"}
+            for n in range(1500)]
+    subject = {"subjects": {"subject_id": "m", "name": "Maths", "subject_code": "M1",
+                            "session_timestamps": [log["timestamp"] for log in logs]}}
+    cards = []
+    with mock.patch.multiple(
+        s, get_student_subjects=lambda sid: [subject],
+        get_student_attendance=lambda sid, limit, offset: logs[offset:offset + limit],
+        subject_card=lambda **k: cards.append(k["pct"])):
+        at.run()
+        assert not at.exception and cards == [100.0], (at.exception, cards)
 
     for button, expected in (
         ("privacy_withdraw_consent", ["withdraw", "delete", ("forget", "s-1")]),

@@ -58,10 +58,6 @@ _DLIB_LOCK = threading.Lock()
 # Euclidean distance on L2-normalised 128-D descriptors. UNCALIBRATED —
 # chosen ad hoc; Phase 2 will calibrate per ISO/IEC 19795-1.
 FACE_MATCH_DISTANCE_THRESHOLD = 0.38
-# Strict cosine-similarity gate for adding a NEW face template to an
-# existing student's gallery: a new scan must be very close to the
-# stored template(s) or it is rejected as (probably) someone else's face.
-FACE_GALLERY_MIN_COSINE = 0.85
 # Login and registration photos are searched for a face at this size.
 SINGLE_FACE_MAX_DIM = 640
 
@@ -748,19 +744,17 @@ def predict_attendance_batch(
     distance_threshold: float = FACE_MATCH_DISTANCE_THRESHOLD,
     num_jitters: int = 1,
     candidate_ids: Optional[List[Any]] = None,
-) -> Dict[Any, List[str]]:
+) -> Tuple[Dict[Any, List[str]], List[int]]:
     """
     Process multiple classroom images sequentially to ensure safe memory
-    access with Dlib C++ models.
+    access with Dlib C++ models. Returns the photos each student was found in,
+    and the numbers (from 1) of the photos that failed.
     Scoped to candidate enrolled students to eliminate out-of-class impostor false positives.
     Pipeline code never calls st.error/st.warning: per-photo failures are
     logged and the batch continues, so the UI can decide how to report them.
     """
     all_detected_ids: Dict[Any, List[str]] = {}
-    if not images_list:
-        return all_detected_ids
-
-    analyzed_photos = 0
+    failed_photos: List[int] = []
     last_error: Optional[Exception] = None
     for idx, img in enumerate(images_list):
         try:
@@ -776,16 +770,16 @@ def predict_attendance_batch(
                 is_single_face=False,
                 candidate_ids=candidate_ids,
             )
-            analyzed_photos += 1
             if detected:
                 for sid in detected.keys():
                     all_detected_ids.setdefault(str(sid), []).append(f"Photo {idx + 1}")
         except Exception as exc:
             # Log and continue with the next photo; never st.error() from pipeline code.
             last_error = exc
+            failed_photos.append(idx + 1)
             logger.exception("Error analyzing Photo %d; skipping it", idx + 1)
 
-    if analyzed_photos == 0 and last_error is not None:
+    if last_error is not None and len(failed_photos) == len(images_list):
         if (
             "PGRST202" in str(last_error)
             and "get_class_face_templates" in str(last_error)
@@ -799,4 +793,4 @@ def predict_attendance_batch(
             "All classroom photos failed face analysis. Check the server logs and try again."
         ) from last_error
 
-    return all_detected_ids
+    return all_detected_ids, failed_photos
