@@ -416,7 +416,10 @@ div:has(> [role="listbox"]) { background:var(--sa-surface) !important; border:1p
    sweeps (0-1.5s), the rows flip in, then the slot holds ~1s before the next session. */
 @keyframes sa-scan { 0% { transform:translateY(-100%); opacity:1; } 36% { opacity:1; }
   43%, 100% { transform:translateY(290%); opacity:0; } }
-@keyframes sa-slot { 0%, 24.9% { opacity:1; visibility:visible; } 25%, 100% { opacity:0; visibility:hidden; } }
+/* Fade out fully before the next session fades in, so their texts never overlap. */
+@keyframes sa-slot { 0% { opacity:0; visibility:visible; transform:translateY(10px); }
+  4%, 22% { opacity:1; visibility:visible; transform:none; }
+  25% { opacity:0; visibility:visible; transform:translateY(-10px); } 25.01%, 100% { opacity:0; visibility:hidden; } }
 /* Visible only inside its slot; the hidden tail covers the per-row stagger so nothing flashes at a swap. */
 @keyframes sa-flip { 0%, 10.7% { opacity:0; transform:perspective(400px) rotateX(-90deg); }
   13.9%, 26% { opacity:1; transform:none; } 26.1%, 100% { opacity:0; } }
@@ -430,7 +433,7 @@ div:has(> [role="listbox"]) { background:var(--sa-surface) !important; border:1p
   border-bottom:2px solid var(--sa-accent); transform:translateY(-100%); opacity:0;
   animation:sa-scan 3.5s ease-in-out infinite; }
 .sa-slides { display:grid; }
-.sa-slide { grid-area:1 / 1; --d:calc(var(--s, 0) * 3.5s - 14s); animation:sa-slot 14s linear var(--d) infinite; }
+.sa-slide { grid-area:1 / 1; --d:calc(var(--s, 0) * 3.5s - 14s); animation:sa-slot 14s ease-in-out var(--d) infinite; }
 .sa-slide:not(:first-child) { visibility:hidden; } /* reduced motion: show only the first session */
 .sa-preview .sa-flip { display:inline-block; animation:sa-flip 14s cubic-bezier(.2,.7,.2,1) infinite;
   animation-delay:calc(var(--d) + var(--i, 0) * .22s); }

@@ -1,4 +1,4 @@
-"""Face pipeline: detection, embeddings, heuristic liveness, matching.
+"""Face pipeline: detection, embeddings, liveness, matching.
 
 Thread-safety note
 ------------------
@@ -8,16 +8,14 @@ model load and use in this module is serialised behind ``_DLIB_LOCK``.
 This follows the "limit concurrent execution of compute-intensive code"
 pattern for Streamlit:
 https://dev.to/whitphx/limit-concurrent-execution-of-compute-intensive-code-in-a-streamlit-app-239d
-The two ONNX models (face finder and encoder) are thread-safe and need no lock.
+The ONNX models are thread-safe and need no lock.
 
 Liveness honesty
 ----------------
-``validate_liveness`` is a **heuristic only**. It looks for glare and
-Moiré / screen texture. It does **NOT** reliably block
-printed photos or video replays, and must never be described as doing
-so. Phase 2 replaces it with a real presentation-attack-detection (PAD)
-model — MiniFASNet / CDCN (https://arxiv.org/abs/2106.14948) —
-evaluated per ISO/IEC 30107-3.
+``validate_liveness`` combines weak heuristics (glare, Moiré) with the
+MiniFASNet anti-spoofing models. It blocks many phone and monitor
+screens. It does **NOT** reliably block printed photos or every replay,
+and must never be described as doing so (see ``LIVE_SCORE_THRESHOLD``).
 
 Matching honesty
 ----------------
@@ -60,6 +58,9 @@ _DLIB_LOCK = threading.Lock()
 FACE_MATCH_DISTANCE_THRESHOLD = 0.38
 # Login and registration photos are searched for a face at this size.
 SINGLE_FACE_MAX_DIM = 640
+# Measured on 136 frames of 24 public webcam clips: 0.5 keeps 53 of 58 real frames and
+# rejects 34 of 52 monitor frames, but only 1 of 26 printed-photo frames.
+LIVE_SCORE_THRESHOLD = 0.5
 
 
 def _resolve_model_path(filename: str) -> str:
@@ -100,7 +101,7 @@ def load_dlib_models():
 
 @st.cache_resource(show_spinner=False)
 def load_onnx_models():
-    """Load and cache the class-photo face finder and the face encoder (models/README.md)."""
+    """Load and cache the face finder, the face encoder and the two anti-spoofing models."""
     import onnxruntime
 
     options = onnxruntime.SessionOptions()
@@ -111,13 +112,18 @@ def load_onnx_models():
         onnxruntime.InferenceSession(
             str(models / name), options, providers=["CPUExecutionProvider"]
         )
-        for name in ("face_detection_yunet_2026may.onnx", "dlib_face_encoder.onnx")
+        for name in (
+            "face_detection_yunet_2026may.onnx",
+            "dlib_face_encoder.onnx",
+            "minifasnet_v2.onnx",
+            "minifasnet_v1se.onnx",
+        )
     )
 
 
 def _encode_chips(chips: List[np.ndarray]) -> np.ndarray:
     """L2-normalised 128-D descriptors of 150x150 RGB face chips."""
-    _, encoder = load_onnx_models()
+    encoder = load_onnx_models()[1]
     # 32 at a time keeps memory flat however many faces a photo has.
     descriptors = np.concatenate(
         [
@@ -130,7 +136,7 @@ def _encode_chips(chips: List[np.ndarray]) -> np.ndarray:
 
 def _find_faces(rgb: np.ndarray, min_score: float = 0.6) -> List[Tuple[float, ...]]:
     """YuNet faces as (centre x, centre y, width, height, tilt in radians), best first."""
-    finder, _ = load_onnx_models()
+    finder = load_onnx_models()[0]
     height, width = rgb.shape[:2]
     rows, cols = -(-height // 32) * 32, -(-width // 32) * 32
     blob = np.zeros((1, 3, rows, cols), np.float32)
@@ -307,19 +313,40 @@ def verify_face_1to1(
     return best_distance <= distance_threshold, best_distance, None
 
 
+def _live_score(pil_img: PILImage.Image, left: int, top: int, right: int, bottom: int) -> float:
+    """Mean MiniFASNet probability, 0 to 1, that the boxed face is a live person."""
+    width, height = right - left, bottom - top
+    centre_x, centre_y = (left + right) / 2, (top + bottom) / 2
+    scores = []
+    # Each model was trained on a crop this many times the face: it looks for the phone's edge.
+    for model, zoom in zip(load_onnx_models()[2:], (2.7, 4.0), strict=True):
+        zoom = min(zoom, (pil_img.width - 1) / width, (pil_img.height - 1) / height)
+        half_w, half_h = width * zoom / 2, height * zoom / 2
+        crop = pil_img.crop(
+            (
+                max(0, int(centre_x - half_w)),
+                max(0, int(centre_y - half_h)),
+                min(pil_img.width, int(centre_x + half_w) + 1),
+                min(pil_img.height, int(centre_y + half_h) + 1),
+            )
+        ).resize((80, 80), PILImage.BILINEAR)
+        # BGR, 0-255, as in training.
+        blob = np.asarray(crop, np.float32)[:, :, ::-1].transpose(2, 0, 1)[None]
+        logits = model.run(None, {"input": blob})[0][0]
+        odds = np.exp(logits - logits.max())
+        scores.append(float(odds[1] / odds.sum()))  # class 1 is "live"
+    return sum(scores) / len(scores)
+
+
 def validate_liveness(image_input: Any) -> Tuple[bool, str]:
     """
-    HEURISTIC-ONLY passive liveness screening — NOT presentation-attack detection.
+    Passive liveness screening of one photo: heuristics plus MiniFASNet.
 
-    Inspects a captured face for weak presentation-attack indicators:
-    specular backlight / glass reflection and Fourier frequency-energy
-    distribution (digital subpixel Moiré grid). These are weak signals: this check does NOT
-    reliably block printed photos or video replays, and a "pass" is not
-    proof that a live person is in front of the camera. Phase 2 will
-    replace it with a real PAD model (MiniFASNet / CDCN,
-    https://arxiv.org/abs/2106.14948) evaluated per ISO/IEC 30107-3.
-    Until then, face login must be treated as a convenience factor, not
-    a security boundary — the Student ID + PIN path remains available.
+    Checks for glare, Moiré texture and, with the anti-spoofing models, a
+    face shown on a screen. It does NOT reliably block printed photos or
+    every replay, and a "pass" is not proof that a live person is in front
+    of the camera. Face login is a convenience factor, not a security
+    boundary: the Google account decides whose profile can be opened.
     """
     detector, _ = load_dlib_models()
 
@@ -395,11 +422,11 @@ def validate_liveness(image_input: Any) -> Tuple[bool, str]:
             "Heuristic flag: possible digital screen texture / Moiré pattern (not conclusive)",
         )
 
-    return (
-        True,
-        "Heuristic liveness checks passed — this does NOT prove a live person (printed photos / rep"
-            "lays are not reliably blocked)",
-    )
+    # 3. Trained anti-spoofing models
+    if _live_score(pil_img, left, top, right, bottom) < LIVE_SCORE_THRESHOLD:
+        return False, "This looks like a photo or a screen, not a live face"
+
+    return True, "Liveness checks passed — this does NOT prove a live person"
 
 
 def get_face_embeddings(
@@ -600,7 +627,7 @@ def predict_one_to_one(
 ) -> Dict[str, Any]:
     """1:1 face verification for ONE student (student login path).
 
-    Runs heuristic liveness, extracts the single face embedding, and
+    Runs the liveness check, extracts the single face embedding, and
     verifies it against ``gallery_embeddings`` — the *given student's*
     stored template(s) only — via :func:`verify_face_1to1`.
 
@@ -615,7 +642,7 @@ def predict_one_to_one(
 
         {
             "student_id": student_id,
-            "is_live": bool,              # heuristic liveness only (see validate_liveness)
+            "is_live": bool,              # not proof of a live person (see validate_liveness)
             "liveness_message": str,
             "matched": bool,              # False unless live AND embedding matches
             "best_distance": float | None,  # None when no single face was found

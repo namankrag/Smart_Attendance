@@ -59,3 +59,27 @@ def test_rate_limit_locks_out_after_five_and_expands(monkeypatch, fake_db):
     assert check_login_allowed("1MS21CS001", "pin", client=fake_db, now=later) == (False, 1800)
     next_day = later + timedelta(hours=25)
     assert check_login_allowed("1MS21CS001", "pin", client=fake_db, now=next_day)[0] is True
+
+
+def test_face_locks_after_three_and_a_success_resets_only_face(fake_db):
+    start = datetime(2026, 11, 22, 12, 0, tzinfo=timezone.utc)
+
+    def attempts(kind, *results):
+        """Record one attempt a minute, then return what the next one is told."""
+        rows = fake_db.tables["login_attempts"] = [
+            {"identifier": "u1", "kind": kind, "success": ok,
+             "attempted_at": (start + timedelta(minutes=i)).isoformat()}
+            for i, ok in enumerate(results)
+        ]
+        now = start + timedelta(minutes=len(rows) - 1)
+        return check_login_allowed("u1", kind, client=fake_db, now=now)
+
+    bad, good = False, True
+    assert attempts("face", bad, bad) == (True, 0)
+    assert attempts("face", bad, bad, bad) == (False, 900)
+    assert attempts("face", bad, bad, bad, bad) == (False, 1800)
+    assert attempts("face", bad, bad, bad, good) == (True, 0)
+    assert attempts("face", bad, bad, good, bad, bad) == (True, 0)
+    assert attempts("face", bad, bad, good, bad, bad, bad) == (False, 900)
+    # A good PIN must not buy more guesses at someone else's.
+    assert attempts("pin", bad, bad, bad, bad, good, bad) == (False, 900)

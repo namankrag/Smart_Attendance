@@ -8,9 +8,8 @@ PIN login is fail-closed: a missing ``pin_hash`` never auto-logs a student
 in. Only ``student_id`` (UUID str), ``usn`` and ``name`` are ever stored in
 ``st.session_state.student_data`` — never ``pin_hash`` or embeddings.
 
-Liveness wording is honest: the checks are heuristic only. Printed-photo /
-replay blocking is not guaranteed until Phase 2 PAD is deployed and
-evaluated.
+Liveness wording is honest: the check stops many screens, but does not
+reliably block printed photos or replays.
 """
 
 import html
@@ -561,8 +560,8 @@ def _handle_pin_login(identifier: str, pin: str) -> None:
 def _handle_face_login(identifier: str, photo: Any) -> None:
     """Face login: rate-limit first, then lookup, then a 1:1 check of the claimed profile.
 
-    Fails closed on every failure path. A photo the screening rejects is not
-    compared, so it does not count as a failed attempt.
+    Fails closed on every failure path. A photo the screening rejects counts as a
+    failed attempt, so nobody can keep trying fakes until one passes.
     """
     identifier = (identifier or "").strip()
     if not identifier:
@@ -588,9 +587,8 @@ def _handle_face_login(identifier: str, photo: Any) -> None:
     try:
         img = Image.open(photo, formats=IMAGE_FORMATS).convert("RGB")
         result = _verify_face_1to1(img, claimed)
-        if result["is_live"]:
-            # Inside the try: an attempt that cannot be counted must not sign anyone in.
-            _record_login_attempt(identifier, bool(result["matched"]), "face")
+        # Inside the try: an attempt that cannot be counted must not sign anyone in.
+        _record_login_attempt(identifier, bool(result["is_live"] and result["matched"]), "face")
     except Exception:
         logger.exception("Face login check failed")
         st.error("Could not check your photo. Take another one, or sign in with your PIN.")

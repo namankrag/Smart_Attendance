@@ -6,7 +6,7 @@
 
 🚀 **Live App:** [https://web-production-6480154d.up.railway.app/](https://web-production-6480154d.up.railway.app/)
 
-SmartClass is a classroom attendance system built with **Python**, **Streamlit**, **FastAPI**, and **Supabase**. The live Railway profile has a public web app, a private authenticated data API, and the dlib face-recognition flow. Legacy voice inference and the newer ONNX face/voice worker are present in the repository but are not part of the live Railway profile. Face login uses heuristic liveness checks that do not reliably stop printed photos or video replays; see [Honest Threat Model and Limitations](#honest-threat-model-and-limitations). Students can join classes through QR codes and share links.
+SmartClass is a classroom attendance system built with **Python**, **Streamlit**, **FastAPI**, and **Supabase**. The live Railway profile has a public web app, a private authenticated data API, and the dlib face-recognition flow. Legacy voice inference and the newer ONNX face/voice worker are present in the repository but are not part of the live Railway profile. Face login has an anti-spoofing check that stops many phone and monitor screens but does not reliably stop printed photos or video replays; see [Honest Threat Model and Limitations](#honest-threat-model-and-limitations). Students can join classes through QR codes and share links.
 
 ---
 
@@ -50,7 +50,7 @@ SmartClass is a classroom attendance system built with **Python**, **Streamlit**
 - **Delete attendance session**: remove a class session and all students' attendance entries for it after confirming.
 
 ### 🧑‍🎓 Student Features
-- **FaceID login** with heuristic liveness screening, or **Student ID + PIN** login.
+- **FaceID login** with liveness screening, or **Student ID + PIN** login.
 - **Non-biometric fallback:** a student never has to use face or voice — Student ID + PIN login and teacher manual marking work with no penalty and no difference in the attendance record (GDPR Art. 9 / AEPD guidance; see [Privacy](#-privacy--legal-dpdp--gdpr)).
 - **Self-registration** on first face scan: name and 4–6 character PIN. Registration shows a plain-language privacy notice, records consent, and applies an under-18 parent/guardian consent gate.
 - **My data & privacy:** every student can see what data is held about them (Sec. 11), withdraw biometric consent (Sec. 6(4)), and self-service **"Delete My Biometric Data"** (Sec. 12(2)) — a real delete of face/voice templates, not a flag.
@@ -64,7 +64,7 @@ SmartClass is a classroom attendance system built with **Python**, **Streamlit**
   - Classroom photos add **micro-tilt passes (±15°)** to catch tilted heads, with duplicate suppression by descriptor distance.
   - Matching uses a strict Euclidean threshold (default `0.38`) and is **scoped to students enrolled in the selected subject**, which avoids false matches against students from other classes.
   - Templates are loaded once per class and kept in memory until a profile changes.
-- **Heuristic liveness screening** on face login and registration. It looks for weak signals — screen glare and over-exposed regions, and Moiré patterns from digital screens (FFT frequency-energy analysis) — and may flag some of them. **It does not reliably block printed photos or video replays**, and a pass is not proof of a live person. See [Honest Threat Model and Limitations](#honest-threat-model-and-limitations).
+- **Liveness screening** on face login and registration: the MiniFASNet anti-spoofing models, plus checks for glare and Moiré patterns. It stops many phone and monitor screens. **It does not reliably block printed photos or video replays**, and a pass is not proof of a live person. See [Honest Threat Model and Limitations](#honest-threat-model-and-limitations).
 
 ### 🔗 Join Links & QR Codes
 - Deep-link support: opening the app with `?join-code=<code>` switches to the student flow and shows the **auto-enrol dialog** once the student is logged in.
@@ -360,19 +360,19 @@ The repository ships with a `.devcontainer` configuration (Python 3.11), so you 
 This section states plainly what the system does **not** protect against yet. Do not rely on the features below beyond what is written here.
 
 ### What is NOT true today
-- **Printed photos and video replays are not reliably blocked in the legacy path.** The legacy dlib face login uses heuristic screening only (glare and Moiré signals). A printed photo or a replayed video can pass it. Face login is therefore a *convenience* factor, not a security boundary. The Phase 2 worker has a real PAD model (MiniFASNet/CDCN) — but it is **not deployed and not evaluated** (see below).
+- **Printed photos and video replays are not reliably blocked.** Face login runs MiniFASNet on a single photo. On 24 public webcam clips: 53 of 58 real frames accepted; 34 of 52 monitor frames and 1 of 26 printed-photo frames rejected. Face login is therefore a *convenience* factor, not a security boundary: the Google account decides which student profile can be opened. The worker's extra blink/head-turn challenge is **not deployed and not evaluated** (see below).
 - **The face-match threshold (0.38, legacy) is uncalibrated.** It was chosen ad hoc, not measured on a labelled dataset, so the real false-match / false-non-match rates are unknown. The worker's thresholds are uncalibrated starting points too.
 - **Biometric templates are stored as plain embedding vectors** in Supabase (512-D face / 192-D voice in pgvector; 128-D / 256-D legacy vectors in `students`). They are not encrypted at rest by the app, and they cannot be revoked like a password if leaked — a new scan is the only rotation. Encryption at rest is a Supabase platform setting, not app-level encryption. Cancelable templates (ISO/IEC 24745) are documented as a future option only.
 - **1:N face matching is scoped to the enrolled roster only when the caller passes `candidate_ids`.** The pipeline logs a warning when it is not given; the teacher classroom flow does pass it.
 
 ### What is fixed (Phases 0–1, verified)
-- **PINs are hashed with Argon2id** (OWASP Password Storage Cheat Sheet); legacy bcrypt hashes are transparently re-hashed on the next successful login. PIN and password sign-in is limited per Google account (5 failures in 24 hours, then a lockout that doubles), and fails closed on PIN-less accounts.
+- **PINs are hashed with Argon2id** (OWASP Password Storage Cheat Sheet); legacy bcrypt hashes are transparently re-hashed on the next successful login. PIN and password sign-in is limited per Google account (5 failures in 24 hours, then a lockout that doubles), and fails closed on PIN-less accounts. Face sign-in locks after 3 failures, and a successful face sign-in resets its count.
 - **Row Level Security is implemented** in the migration set: student and teacher reads are scoped to the signed-in user, and the API forwards that user's JWT to Postgres. The service-role key is restricted to the private API environment and must never be placed in Streamlit code. Confirm the live database has the required migrations applied.
 - **1:1-only face login:** student face login verifies against the claimed student's template only.
 - **Google OIDC sign-in** is configured for the Railway web service; the Streamlit session supplies the Supabase JWT used for RLS-protected API requests.
 
 ### Remaining biometric work
-- **Real presentation-attack detection (PAD):** deploy and evaluate MiniFASNet / CDCN (https://arxiv.org/abs/2106.14948) per ISO/IEC 30107-3 (APCER/BPCER), replacing the heuristic checks.
+- **Real presentation-attack detection (PAD):** the live app runs MiniFASNet on one photo. Stopping printed photos needs more than that (for example a blink or head-turn challenge), evaluated per ISO/IEC 30107-3 (APCER/BPCER).
 - **Calibrated matching:** measure FMR/FNMR curves and set the operating threshold per ISO/IEC 19795-1 instead of the ad-hoc 0.38.
 - **Template protection:** evaluate encrypted / cancellable template storage before any production deployment holding real student biometrics.
 

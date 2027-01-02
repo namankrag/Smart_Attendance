@@ -91,10 +91,10 @@ def home_screen(student_page, teacher_page):
         st.html(
             '<div class="sa-hero">'
             '<p class="sa-kicker">Classroom attendance</p>'
-            '<h1>Take the register from <span class="sa-grad">one photo</span> of the class.</h1>'
-            '<p class="sa-lead">Teachers upload a classroom photo. '
-            "SmartClass matches each face to the enrolled list and saves the session, "
-            "so students can check their own attendance the same day.</p>"
+            '<h1>Mark attendance from <span class="sa-grad">photos</span>, not roll calls.</h1>'
+            '<p class="sa-lead">Teachers upload one or more photos of the class. '
+            "SmartClass recognises the enrolled students and lists who is present and absent. "
+            "The teacher checks the list and saves it, and students can then see their own attendance.</p>"
             "</div>"
         )
     with hero_visual:

@@ -12,10 +12,10 @@ from src.pipelines.face_pipeline import predict_one_to_one
 logger = logging.getLogger(__name__)
 
 # Honest liveness claim (Phase 0 item 12). Do not restore the old
-# "strictly rejected" wording: it overstates what the heuristic checks do.
+# "strictly rejected" wording: it overstates what the checks do.
 LIVENESS_NOTE = (
-    "Liveness checks are heuristic only; printed-photo/replay blocking is "
-    "not guaranteed until Phase 2 PAD is deployed and evaluated."
+    "This automatic check can be wrong. Face the camera in even light and take "
+    "another photo, or use your Student ID and PIN."
 )
 GENERIC_LOGIN_ERROR = "Invalid credentials."
 GENERIC_LOCKOUT_ERROR = "Too many failed attempts. Please try again later."

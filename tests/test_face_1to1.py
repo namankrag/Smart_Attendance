@@ -45,11 +45,11 @@ def test_verify_1to1_empty_gallery_fails_closed():
 def test_liveness_docstring_is_honest():
     import src.pipelines.face_pipeline as fp
     doc = fp.validate_liveness.__doc__ or ""
-    assert "HEURISTIC" in doc.upper() or "heuristic" in doc
     assert "does NOT" in doc or "not reliably" in doc.lower()
 
 
-def test_liveness_does_not_reject_dark_background_as_device_bezel(monkeypatch):
+@pytest.mark.parametrize("score, expected", [(0.9, True), (0.1, False)])
+def test_liveness_uses_the_live_score_not_a_dark_background(monkeypatch, score, expected):
     import src.pipelines.face_pipeline as fp
 
     class Face:
@@ -66,12 +66,13 @@ def test_liveness_does_not_reject_dark_background_as_device_bezel(monkeypatch):
             return 70
 
     monkeypatch.setattr(fp, "load_dlib_models", lambda: (lambda *_: [Face()], None))
+    monkeypatch.setattr(fp, "_live_score", lambda *_: score)
     image = np.zeros((100, 100, 3), dtype=np.uint8)
     image[15:75, 25:75] = 120
 
     is_live, message = fp.validate_liveness(image)
 
-    assert is_live, message
+    assert is_live is expected, message
 
 
 def test_face_finder_and_encoder_models():
@@ -86,6 +87,17 @@ def test_face_finder_and_encoder_models():
     # From dlib.face_recognition_model_v1 on the same chip, L2-normalised.
     assert face[-1][:4] == pytest.approx([-0.024957, 0.08822, 0.055441, -0.013382], abs=1e-5)
     assert fp._find_faces(np.zeros((100, 130, 3), np.uint8)) == []
+
+
+def test_live_score_models():
+    """The shipped anti-spoofing models load and get the crop and colours they were checked with."""
+    pytest.importorskip("onnxruntime")
+    from PIL import Image
+    import src.pipelines.face_pipeline as fp
+
+    x, y = np.meshgrid(np.arange(150), np.arange(150))
+    image = Image.fromarray(np.stack([x, y, (x * y) % 256], axis=2).astype(np.uint8))
+    assert fp._live_score(image, 50, 50, 90, 90) == pytest.approx(0.0306, abs=1e-3)
 
 
 def test_drop_repeats_keeps_the_best_of_each_face():

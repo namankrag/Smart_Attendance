@@ -21,6 +21,9 @@ https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html
 - Successful logins are recorded too (for audit) but never count toward
   the failure total. A successful login does NOT reset the failure count:
   that would let an attacker alternate one good login with 4 guesses forever.
+- Face sign-in is the exception: 3 failures lock it, and a success does reset
+  the count. It only ever opens the caller's own linked profile, so a good face
+  login cannot be used to buy more guesses at somebody else's.
 
 Storage: the ``login_attempts`` table (Phase 0 migration) with columns
 ``identifier`` (TEXT), ``kind`` (TEXT), ``success`` (BOOLEAN),
@@ -38,6 +41,7 @@ allowing the login -- the caller must treat a rate-limit-store outage as
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from itertools import takewhile
 from typing import Any, Optional
 
 from src.database.config import supabase
@@ -45,6 +49,7 @@ from src.database.timeutil import parse_iso_timestamp
 
 # --- Policy constants (OWASP Authentication Cheat Sheet) ------------------
 MAX_FAILURES = 5
+FACE_MAX_FAILURES = 3
 WINDOW_HOURS = 24
 BASE_LOCKOUT_MINUTES = 15
 MAX_LOCKOUT_HOURS = 24
@@ -108,22 +113,25 @@ def _recent_failures(
     client: Any = None,
     now: Optional[datetime] = None,
 ) -> list[datetime]:
-    """Timestamps of failed attempts inside the sliding window, newest first."""
+    """Timestamps of failed attempts inside the sliding window, newest first.
+
+    For face sign-in, only those since the last success.
+    """
     now = now or datetime.now(timezone.utc)
     window_start = now - timedelta(hours=WINDOW_HOURS)
-    response = (
+    query = (
         _client(client)
         .table(LOGIN_ATTEMPTS_TABLE)
-        .select("attempted_at")
+        .select("attempted_at, success")
         .eq("identifier", _normalise_identifier(identifier))
         .eq("kind", _normalise_kind(kind))
-        .eq("success", False)
         .gte("attempted_at", window_start.isoformat())
         .order("attempted_at", desc=True)
-        .execute()
     )
+    if _normalise_kind(kind) != "face":
+        query = query.eq("success", False)
     stamps: list[datetime] = []
-    for row in response.data or []:
+    for row in takewhile(lambda r: not r["success"], query.execute().data or []):
         parsed = _parse_attempted_at(row.get("attempted_at"))
         if parsed is not None:
             stamps.append(parsed)
@@ -131,9 +139,8 @@ def _recent_failures(
     return stamps
 
 
-def _lockout_seconds(failure_count: int) -> int:
-    """Exponential lockout for ``failure_count`` failures (>= MAX_FAILURES)."""
-    extra = max(0, failure_count - MAX_FAILURES)
+def _lockout_seconds(extra: int) -> int:
+    """Exponential lockout for ``extra`` failures beyond the one that locks."""
     seconds = BASE_LOCKOUT_MINUTES * 60 * (2 ** extra)
     return min(seconds, MAX_LOCKOUT_HOURS * 3600)
 
@@ -146,16 +153,17 @@ def check_login_allowed(
 ) -> tuple[bool, int]:
     """Return ``(allowed, retry_after_seconds)`` for ``(identifier, kind)``.
 
-    ``(True, 0)`` when fewer than ``MAX_FAILURES`` failures are in the
-    window, or when the exponential lockout from the most recent failure
+    ``(True, 0)`` when fewer than ``MAX_FAILURES`` (face: ``FACE_MAX_FAILURES``)
+    failures are in the window, or when the exponential lockout from the most recent failure
     has expired. Otherwise ``(False, seconds_remaining)``. Raises (fail
     closed) if the ``login_attempts`` store errors -- see module docstring.
     """
     now = now or datetime.now(timezone.utc)
     failures = _recent_failures(identifier, kind, client=client, now=now)
-    if len(failures) < MAX_FAILURES:
+    limit = FACE_MAX_FAILURES if _normalise_kind(kind) == "face" else MAX_FAILURES
+    if len(failures) < limit:
         return True, 0
-    lock_end = failures[0] + timedelta(seconds=_lockout_seconds(len(failures)))
+    lock_end = failures[0] + timedelta(seconds=_lockout_seconds(len(failures) - limit))
     remaining = int((lock_end - now).total_seconds())
     if remaining <= 0:
         return True, 0

@@ -493,8 +493,8 @@ def test_face_login_fails_closed(monkeypatch):
 
     assert attempt() == (True, [True], True)
     assert attempt(result={**good, "matched": False}) == (False, [False], True)
-    # A photo the screening rejects never signs in, and never uses up an attempt.
-    assert attempt(result={**good, "is_live": False}) == (False, [], True)
+    # A photo the screening rejects never signs in, and uses up an attempt.
+    assert attempt(result={**good, "is_live": False}) == (False, [False], True)
     assert attempt(allowed=(False, 900)) == (False, [], False)
     assert attempt(student=None) == (False, [False], False)
     assert attempt(student={**row, "face_embedding": None}) == (False, [], False)
